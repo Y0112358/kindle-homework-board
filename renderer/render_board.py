@@ -494,19 +494,26 @@ def _wrap_all_lines(text: str, font: ImageFont.FreeTypeFont, max_width: float, i
 
 
 def _fit_with_ellipsis(line: str, font: ImageFont.FreeTypeFont, max_width: float, ellipsis: str = ELLIPSIS) -> str:
-    """在行尾加上省略號，必要時裁掉部分字元使整行不超過 max_width。"""
+    """在行尾加上省略號，必要時裁掉部分字元使整行不超過 max_width。
+
+    注意：一律量測「實際要畫出的完整字串」（prefix + 省略號），不可用
+    getlength(prefix) + getlength(省略號) 相加——不同平台的 FreeType / 字型
+    shaping 可能讓組合後的寬度與分別量測的總和略有差異。
+    """
     line = line.rstrip()
-    ell_w = font.getlength(ellipsis)
-    if font.getlength(line) + ell_w <= max_width:
+    if font.getlength(ellipsis) > max_width:
+        return ""
+    if font.getlength(line + ellipsis) <= max_width:
         return line + ellipsis
-    lo, hi = 0, len(line)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if font.getlength(line[:mid].rstrip()) + ell_w <= max_width:
-            lo = mid
+    lo, hi, best = 0, len(line), 0
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if font.getlength(line[:mid].rstrip() + ellipsis) <= max_width:
+            best = mid
+            lo = mid + 1
         else:
             hi = mid - 1
-    return line[:lo].rstrip() + ellipsis
+    return line[:best].rstrip() + ellipsis
 
 
 def wrap_text(

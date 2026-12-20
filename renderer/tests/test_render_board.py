@@ -262,6 +262,19 @@ class TextWrappingTests(unittest.TestCase):
         self.assertLessEqual(self.renderer.f_note.getlength(short), rb.TEXT_WIDTH + 0.01)
         self.assertEqual(rb.truncate_to_width("20min", self.renderer.f_note, rb.TEXT_WIDTH), "20min")
 
+    def test_fit_with_ellipsis_measures_the_combined_string(self):
+        # 模擬 Linux FreeType 下「字串接上省略號」的實際寬度與個別量測相加不同
+        # （曾造成 CI 上超長英數字串截斷後寬度超出 2.4px 的回歸測試）
+        class _ShapedFont:
+            def getlength(self, s):
+                return 18.0 * len(s) + (2.4 if s.endswith("…") and len(s) > 1 else 0.0)
+
+        font = _ShapedFont()
+        out = rb._fit_with_ellipsis("A" * 37, font, 672)
+        self.assertTrue(out.endswith("…"))
+        self.assertLessEqual(font.getlength(out), 672.0)
+        self.assertEqual(len(out) - 1, 36)
+
 
 class RenderOutputTests(unittest.TestCase):
     @classmethod
