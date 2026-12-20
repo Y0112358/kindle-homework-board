@@ -33,11 +33,15 @@ LOG_FILE="$STATE_DIR/update.log"
 PID_FILE="/tmp/board.pid"
 OVERLAY_STATE_FILE="/tmp/board_overlay_state"
 
+# 由 main() 在啟動時自動解析的系統工具路徑（KUAL 背景程序的 PATH 不含 /usr/sbin）
+EIPS_BIN=""
+GASGAUGE_BIN=""
+
 # 台灣時區（POSIX TZ 格式：CST-8 = UTC+8，無日光節約）
 TZ_TW="CST-8"
 
 FORCE_REFRESH_EVERY=4   # 連續幾次內容未變仍強制全刷一次（除殘影）
-WIFI_WAIT_SEC=30        # 等待 Wi-Fi 取得 IP 的上限秒數
+WIFI_WAIT_SEC=60        # 等待 Wi-Fi 取得 IP 的上限秒數（關閉後重新啟用無線約需 20～40 秒）
 WIFI_POLL_SEC=2         # 輪詢間隔秒數
 CURL_MAX_TIME=20        # curl --max-time 秒數
 MIN_PNG_BYTES=5000      # 小於此大小的檔案視為無效
@@ -81,6 +85,27 @@ is_charging() {
     local chg
     chg=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -d ' \r\n')
     [ "$chg" = "1" ] || [ "$chg" = "true" ]
+}
+
+# 依序嘗試候選路徑，回傳第一個可用者（絕對路徑或 PATH 中的指令）
+resolve_bin() {
+    local c
+    for c in "$@"; do
+        case "$c" in
+            /*)
+                if [ -x "$c" ]; then printf '%s\n' "$c"; return 0; fi
+                ;;
+            *)
+                if command -v "$c" >/dev/null 2>&1; then command -v "$c"; return 0; fi
+                ;;
+        esac
+    done
+    return 1
+}
+
+eips_cmd() {
+    [ -n "$EIPS_BIN" ] || return 1
+    "$EIPS_BIN" "$@"
 }
 
 wait_for_wifi() {
@@ -186,7 +211,10 @@ is_valid_png() {
 
 overlay_status() {
     local bat mode sync_time bat_label layout prev
-    bat=$(gasgauge-info -s 2>/dev/null | tr -d '% ')
+    bat=""
+    if [ -n "$GASGAUGE_BIN" ]; then
+        bat=$("$GASGAUGE_BIN" -s 2>/dev/null | tr -d '% ')
+    fi
     case "$bat" in
         ''|*[!0-9]*) bat="" ;;
     esac
@@ -207,18 +235,18 @@ overlay_status() {
         prev=$(cat "$OVERLAY_STATE_FILE" 2>/dev/null)
         if [ "$prev" != "$layout" ] && [ -f "$IMG_CUR" ]; then
             log "疊印版面變更（$prev -> $layout），重刷現有畫面"
-            eips -c >/dev/null 2>&1
+            eips_cmd -c >/dev/null 2>&1
             sleep 1
-            eips -g "$IMG_CUR" >/dev/null 2>&1
+            eips_cmd -g "$IMG_CUR" >/dev/null 2>&1
             sleep 1
         fi
     fi
 
     if [ "$mode" = "low" ]; then
-        eips 16 38 "!! LOW BATTERY (${bat}%) !!"
+        eips_cmd 16 38 "!! LOW BATTERY (${bat}%) !!"
     else
-        eips 2 38 "Sync: $sync_time"
-        eips 36 38 "Bat: ${bat:-?}%"
+        eips_cmd 2 38 "Sync: $sync_time"
+        eips_cmd 36 38 "Bat: ${bat:-?}%"
     fi
     printf '%s' "$layout" > "$OVERLAY_STATE_FILE" 2>/dev/null
 }
@@ -241,6 +269,9 @@ process_download() {
         rm -f "$IMG_TMP"
         return 1
     fi
+
+    # 保留一份下載原始檔供檢查（是否下載成功、格式是否正確），不論驗證結果都留著
+    cp -f "$IMG_TMP" "$STATE_DIR/last_download.bin" 2>/dev/null
 
     sync_clock_from_headers
 
@@ -276,15 +307,15 @@ process_download() {
     screen_ok=1
     if [ "$need_refresh" = "1" ]; then
         log "更新畫面（$reason）"
-        eips -c
+        eips_cmd -c
         sleep 1
-        if eips -g "$IMG_TMP"; then
+        if eips_cmd -g "$IMG_TMP"; then
             sleep 1
             mv -f "$IMG_TMP" "$IMG_CUR"
             REFRESHED_THIS_CYCLE=1
             checks_since_refresh=0
         else
-            log "eips -g 執行失敗，保留舊圖"
+            log "eips -g 執行失敗（EIPS_BIN=${EIPS_BIN:-未找到}），保留舊圖"
             screen_ok=0
             rm -f "$IMG_TMP"
         fi
@@ -356,7 +387,7 @@ on_signal() {
 }
 
 main() {
-    local rtc_out rtc_rc
+    local rtc_out rtc_rc chg_raw wlan_info
 
     mkdir -p "$STATE_DIR" 2>/dev/null
     echo "$$" > "$PID_FILE" 2>/dev/null
@@ -371,14 +402,35 @@ main() {
     else
         log "curl 版本：$("$CURL_BIN" -V 2>&1 | head -n 1)"
     fi
-    command -v eips >/dev/null 2>&1 || log "警告：PATH 中找不到 eips"
+
+    # KUAL 背景程序的 PATH 只有 /usr/bin:/bin，系統工具常在 /usr/sbin → 逐一解析絕對路徑
+    EIPS_BIN=$(resolve_bin eips /usr/sbin/eips /usr/bin/eips /bin/eips /sbin/eips /usr/local/bin/eips) || EIPS_BIN=""
+    GASGAUGE_BIN=$(resolve_bin gasgauge-info /usr/bin/gasgauge-info /usr/sbin/gasgauge-info /bin/gasgauge-info) || GASGAUGE_BIN=""
+    if [ -n "$EIPS_BIN" ]; then
+        log "eips 路徑：$EIPS_BIN"
+    else
+        log "警告：找不到 eips（已嘗試 /usr/sbin/eips、/usr/bin/eips 等）"
+    fi
+    if [ -n "$GASGAUGE_BIN" ]; then
+        log "gasgauge-info 路徑：$GASGAUGE_BIN"
+    else
+        log "警告：找不到 gasgauge-info"
+    fi
 
     checks_since_refresh=0
     CHARGING_IDLE=0
+    LAST_CHG_RAW=""
 
     while :; do
         rotate_log
         REFRESHED_THIS_CYCLE=0
+
+        # 記錄充電／USB 狀態變化（診斷用）
+        chg_raw=$(lipc-get-prop com.lab126.powerd isCharging 2>&1 | tr -d '\r\n')
+        if [ "$chg_raw" != "$LAST_CHG_RAW" ]; then
+            log "powerd isCharging=$chg_raw"
+            LAST_CHG_RAW="$chg_raw"
+        fi
 
         # USB 接電腦或接充電器時：不連網、不休眠，保持裝置可正常操作／掛載 USB
         if is_charging; then
@@ -399,7 +451,8 @@ main() {
             log "Wi-Fi 已連線"
             process_download
         else
-            log "Wi-Fi 連線逾時（等待 ${WIFI_WAIT_SEC} 秒），保留現有畫面"
+            wlan_info=$(ifconfig wlan0 2>/dev/null | tr '\n' ' ' | cut -c1-140)
+            log "Wi-Fi 連線逾時（等待 ${WIFI_WAIT_SEC} 秒），保留現有畫面；wlan0: ${wlan_info:-無輸出}"
         fi
         wifi_off
 

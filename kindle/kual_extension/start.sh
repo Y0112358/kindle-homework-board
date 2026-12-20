@@ -27,7 +27,7 @@ log_start "收到 KUAL 啟動請求"
 if [ ! -f "$SCRIPT" ]; then
     log_start "找不到 $SCRIPT"
     echo "Homework Board: $SCRIPT not found"
-    eips 8 20 "  Homework Board: update.sh not found  " >/dev/null 2>&1
+    { /usr/sbin/eips 8 20 "  Homework Board: update.sh not found  " || /usr/bin/eips 8 20 "  Homework Board: update.sh not found  "; } >/dev/null 2>&1
     exit 1
 fi
 
