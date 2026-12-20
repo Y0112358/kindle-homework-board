@@ -4,13 +4,15 @@
       "name": "Start Homework Board",
       "priority": 1,
       "action": "start.sh",
-      "params": ""
+      "params": "",
+      "exitmenu": true
     },
     {
       "name": "Stop Homework Board",
       "priority": 2,
       "action": "stop.sh",
-      "params": ""
+      "params": "",
+      "exitmenu": true
     }
   ]
 }

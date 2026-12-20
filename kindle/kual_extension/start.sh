@@ -4,8 +4,12 @@
 
 SCRIPT="/mnt/us/dashboard/update.sh"
 PID_FILE="/tmp/board.pid"
+LOG_FILE="/mnt/us/dashboard/update.log"
+
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] start.sh: 收到 KUAL 啟動請求" >> "$LOG_FILE" 2>/dev/null
 
 if [ ! -f "$SCRIPT" ]; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] start.sh: 找不到 $SCRIPT" >> "$LOG_FILE" 2>/dev/null
     echo "Homework Board: $SCRIPT not found"
     eips 8 20 "  Homework Board: update.sh not found  " >/dev/null 2>&1
     exit 1
