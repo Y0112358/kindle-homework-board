@@ -208,13 +208,14 @@ overlay_status() {
 # ===== 下載、驗證、刷新 ===============================================
 
 process_download() {
-    local rc new_md5 cur_md5 need_refresh reason screen_ok
-    rm -f "$IMG_TMP" "$HEADER_TMP"
+    local rc err_line new_md5 cur_md5 need_refresh reason screen_ok
+    rm -f "$IMG_TMP" "$HEADER_TMP" "$STATE_DIR/curl_error.log"
 
-    "$CURL_BIN" -sSL --max-time "$CURL_MAX_TIME" -D "$HEADER_TMP" -o "$IMG_TMP" "$BOARD_URL"
+    "$CURL_BIN" -sSL --max-time "$CURL_MAX_TIME" -D "$HEADER_TMP" -o "$IMG_TMP" "$BOARD_URL" 2> "$STATE_DIR/curl_error.log"
     rc=$?
     if [ "$rc" -ne 0 ]; then
-        log "下載看板圖片失敗（curl 結束碼 $rc），保留現有畫面"
+        err_line=$(head -n 2 "$STATE_DIR/curl_error.log" 2>/dev/null | tr '\n' ' ')
+        log "下載看板圖片失敗（curl 結束碼 $rc）：$err_line"
         rm -f "$IMG_TMP"
         return 1
     fi
@@ -342,6 +343,8 @@ main() {
 
     if [ ! -x "$CURL_BIN" ]; then
         log "警告：找不到可執行的 curl：$CURL_BIN"
+    else
+        log "curl 版本：$("$CURL_BIN" -V 2>&1 | head -n 1)"
     fi
 
     checks_since_refresh=0
