@@ -184,7 +184,8 @@ sync_clock_from_headers() {
 PNG_SIG_MD5="e9dd2797018cad79186e03e8c5aec8dc"
 
 png_header_md5() {
-    head -c 8 "$1" 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1
+    # 注意：Kindle 的 BusyBox head 不支援 -c（會輸出空字串），一定要用 dd
+    dd if="$1" bs=1 count=8 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1
 }
 
 is_valid_png() {
