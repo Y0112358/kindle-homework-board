@@ -22,6 +22,7 @@
 # ===== 變數定義 =======================================================
 BOARD_URL="https://raw.githubusercontent.com/REPLACE_GITHUB_OWNER/REPLACE_GITHUB_REPO/board-assets/kindle/REPLACE_WITH_16_CHAR_TOKEN/board.png"
 CURL_BIN="/mnt/us/bin/curl"
+CA_BUNDLE="/mnt/us/bin/ca-bundle.crt"   # 現代根憑證包（Kindle 內建憑證過舊，需 --cacert 指定）
 IMG_TMP="/tmp/board_new.png"
 IMG_CUR="/mnt/us/dashboard/board_cur.png"
 HEADER_TMP="/tmp/board_headers.txt"
@@ -211,7 +212,11 @@ process_download() {
     local rc err_line new_md5 cur_md5 need_refresh reason screen_ok
     rm -f "$IMG_TMP" "$HEADER_TMP" "$STATE_DIR/curl_error.log"
 
-    "$CURL_BIN" -sSL --max-time "$CURL_MAX_TIME" -D "$HEADER_TMP" -o "$IMG_TMP" "$BOARD_URL" 2> "$STATE_DIR/curl_error.log"
+    if [ -s "$CA_BUNDLE" ]; then
+        "$CURL_BIN" -sSL --max-time "$CURL_MAX_TIME" --cacert "$CA_BUNDLE" -D "$HEADER_TMP" -o "$IMG_TMP" "$BOARD_URL" 2> "$STATE_DIR/curl_error.log"
+    else
+        "$CURL_BIN" -sSL --max-time "$CURL_MAX_TIME" -D "$HEADER_TMP" -o "$IMG_TMP" "$BOARD_URL" 2> "$STATE_DIR/curl_error.log"
+    fi
     rc=$?
     if [ "$rc" -ne 0 ]; then
         err_line=$(head -n 2 "$STATE_DIR/curl_error.log" 2>/dev/null | tr '\n' ' ')
@@ -364,11 +369,11 @@ main() {
 
         compute_sleep_seconds
         if rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC"; then
-            :
+            log "rtcwake 完成，裝置已醒來，3 秒後進入下一輪"
         else
             log "rtcwake -d /dev/rtc1 失敗，改試系統預設 RTC"
             if rtcwake -m mem -s "$SLEEP_SEC"; then
-                :
+                log "rtcwake（系統預設 RTC）完成，裝置已醒來，3 秒後進入下一輪"
             else
                 log "rtcwake 失敗，改為 sleep 300 秒後重試"
                 sleep 300
