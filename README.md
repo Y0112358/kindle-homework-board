@@ -6,7 +6,7 @@ CSV 端點讀取 Sheets，渲染成 758×1024 的 8-bit 灰階 PNG，僅在內�
 `board-assets` 分支**；Kindle 直接向 `raw.githubusercontent.com` 抓圖。
 **不需要另外建任何網站**（不使用 flymymind.com、也不需要 GitHub Pages / Docusaurus）。
 
-完整規格演進見 [SPEC.md](SPEC.md)。
+完整規格演進見 [SPEC.md](SPEC.md)；本次實作的完整紀錄、遇到的問題與解法、部署現況見 [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md)。
 
 ```text
 手機瀏覽器 ──PIN──▶ Google Apps Script Web App（管理介面 + CSV 端點）
