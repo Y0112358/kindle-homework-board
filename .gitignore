@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 本機產生的看板圖片
+dist/
+*.tmp
+
+# 編輯器
+.vscode/
+.idea/

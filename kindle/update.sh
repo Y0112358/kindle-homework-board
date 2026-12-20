@@ -1,0 +1,380 @@
+#!/bin/sh
+#
+# Kindle Paperwhite 1 (EY21, 韌體 5.6.1.1) 每日作業與課表看板更新腳本
+#
+# 單次週期：
+#   1. 啟用 Wi-Fi 並等待連線（最多 30 秒，逾時保留現有畫面）
+#   2. 以靜態編譯的 curl 下載 board.png，並利用 HTTP Date 標頭校準時鐘
+#   3. 驗證 PNG 檔頭與大小 → 比對 md5（有變更或每 4 次定期全刷才 eips 刷圖）
+#   4. 於底部保留區（第 38 列）疊印同步時間與電量，電量 <= 15% 顯示低電量警告
+#   5. 關閉 Wi-Fi，依台灣時間計算睡眠秒數後 rtcwake 休眠
+#
+# 前置假設：
+#   * 已越獄、安裝 KUAL 與 MRPI
+#   * 已置入 ARM (armel) 靜態編譯且支援 TLS 1.2+ 的 curl 於 /mnt/us/bin/curl
+#   * 本檔放置於 /mnt/us/dashboard/update.sh 且可執行（chmod +x）
+#
+# 圖檔直接由看板 GitHub 專案（公開儲存庫）的 board-assets 分支提供，
+# 不需要任何網站或 GitHub Pages（raw.githubusercontent.com 的快取約 5 分鐘）。
+# 安裝後請把下方 BOARD_URL 的 REPLACE_GITHUB_OWNER / REPLACE_GITHUB_REPO /
+# REPLACE_WITH_16_CHAR_TOKEN 換成實際值（TOKEN = GitHub Secret BOARD_PATH_TOKEN）。
+
+# ===== 變數定義 =======================================================
+BOARD_URL="https://raw.githubusercontent.com/REPLACE_GITHUB_OWNER/REPLACE_GITHUB_REPO/board-assets/kindle/REPLACE_WITH_16_CHAR_TOKEN/board.png"
+CURL_BIN="/mnt/us/bin/curl"
+IMG_TMP="/tmp/board_new.png"
+IMG_CUR="/mnt/us/dashboard/board_cur.png"
+HEADER_TMP="/tmp/board_headers.txt"
+# =====================================================================
+
+STATE_DIR="/mnt/us/dashboard"
+LOG_FILE="$STATE_DIR/update.log"
+PID_FILE="/tmp/board.pid"
+OVERLAY_STATE_FILE="/tmp/board_overlay_state"
+
+# 台灣時區（POSIX TZ 格式：CST-8 = UTC+8，無日光節約）
+TZ_TW="CST-8"
+
+FORCE_REFRESH_EVERY=4   # 連續幾次內容未變仍強制全刷一次（除殘影）
+WIFI_WAIT_SEC=30        # 等待 Wi-Fi 取得 IP 的上限秒數
+WIFI_POLL_SEC=2         # 輪詢間隔秒數
+CURL_MAX_TIME=20        # curl --max-time 秒數
+MIN_PNG_BYTES=5000      # 小於此大小的檔案視為無效
+
+# ===== 日誌 ===========================================================
+
+log() {
+    printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >> "$LOG_FILE" 2>/dev/null
+}
+
+rotate_log() {
+    # 避免 log 無限成長：超過約 200KB 時只保留最後 400 行
+    if [ -f "$LOG_FILE" ]; then
+        local size
+        size=$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' ')
+        case "$size" in
+            ''|*[!0-9]*) return 0 ;;
+        esac
+        if [ "$size" -gt 200000 ]; then
+            tail -n 400 "$LOG_FILE" > "$LOG_FILE.tmp" 2>/dev/null && mv "$LOG_FILE.tmp" "$LOG_FILE" 2>/dev/null
+        fi
+    fi
+}
+
+# ===== Wi-Fi ==========================================================
+
+wifi_on() {
+    lipc-set-prop com.lab126.cmd wirelessEnable 1 >/dev/null 2>&1
+}
+
+wifi_off() {
+    lipc-set-prop com.lab126.cmd wirelessEnable 0 >/dev/null 2>&1
+}
+
+wifi_connected() {
+    ifconfig wlan0 2>/dev/null | grep -q "inet addr"
+}
+
+wait_for_wifi() {
+    local waited
+    waited=0
+    while [ "$waited" -lt "$WIFI_WAIT_SEC" ]; do
+        if wifi_connected; then
+            return 0
+        fi
+        sleep "$WIFI_POLL_SEC"
+        waited=$((waited + WIFI_POLL_SEC))
+    done
+    wifi_connected
+}
+
+# ===== 時鐘校準 =======================================================
+
+# 把 HTTP Date 標頭 "Sat, 20 Dec 2026 10:30:00 GMT" 轉成 "2026-12-20 10:30:00"
+parse_http_date() {
+    local parsed day mon year tm m
+    parsed=$(printf '%s\n' "$1" | sed -n 's/^[A-Za-z]*, *\([0-9][0-9]*\) *\([A-Za-z][A-Za-z][A-Za-z]\) *\([0-9][0-9][0-9][0-9]\) *\([0-9][0-9]:[0-9][0-9]:[0-9][0-9]\).*/\1 \2 \3 \4/p')
+    [ -n "$parsed" ] || return 1
+    set -- $parsed
+    day="$1"
+    mon="$2"
+    year="$3"
+    tm="$4"
+    case "$mon" in
+        Jan) m=01 ;;
+        Feb) m=02 ;;
+        Mar) m=03 ;;
+        Apr) m=04 ;;
+        May) m=05 ;;
+        Jun) m=06 ;;
+        Jul) m=07 ;;
+        Aug) m=08 ;;
+        Sep) m=09 ;;
+        Oct) m=10 ;;
+        Nov) m=11 ;;
+        Dec) m=12 ;;
+        *) return 1 ;;
+    esac
+    case "$day" in
+        ?) day="0$day" ;;
+    esac
+    printf '%s-%s-%s %s\n' "$year" "$m" "$day" "$tm"
+}
+
+sync_clock_from_headers() {
+    local date_hdr utc_time compact
+    [ -f "$HEADER_TMP" ] || return 1
+    # 重新導向時標頭檔會有多個 Date:，取最後一個（最終回應）
+    date_hdr=$(grep -i '^date:' "$HEADER_TMP" 2>/dev/null | tail -n 1 | sed 's/^[Dd][Aa][Tt][Ee]:[[:space:]]*//' | tr -d '\r')
+    [ -n "$date_hdr" ] || return 1
+    utc_time=$(parse_http_date "$date_hdr") || return 1
+
+    if date -u -s "$utc_time" >/dev/null 2>&1; then
+        log "系統時鐘已校準為 $utc_time UTC"
+        return 0
+    fi
+
+    # 後備：部分 BusyBox date 只接受緊湊格式 MMDDhhmmCCYY.ss
+    compact=$(printf '%s' "$utc_time" | sed 's/^\([0-9][0-9][0-9][0-9]\)-\([0-9][0-9]\)-\([0-9][0-9]\) \([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\)$/\2\3\4\5\1.\6/')
+    if [ -n "$compact" ] && [ "$compact" != "$utc_time" ] && date -u -s "$compact" >/dev/null 2>&1; then
+        log "系統時鐘已校準為 $utc_time UTC（緊湊格式）"
+        return 0
+    fi
+
+    log "系統時鐘校準失敗（Date: $date_hdr）"
+    return 1
+}
+
+# ===== 檔案驗證 =======================================================
+
+png_header_hex() {
+    dd if="$1" bs=1 count=8 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n\r'
+}
+
+is_valid_png() {
+    local f size sig
+    f="$1"
+    [ -f "$f" ] || return 1
+    size=$(wc -c < "$f" 2>/dev/null | tr -d ' ')
+    case "$size" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$size" -gt "$MIN_PNG_BYTES" ] || return 1
+    sig=$(png_header_hex "$f")
+    [ "$sig" = "89504e470d0a1a0a" ]
+}
+
+# ===== 疊印電量與同步時間（Footer 第 38 列） ===========================
+
+overlay_status() {
+    local bat mode sync_time bat_label layout prev
+    bat=$(gasgauge-info -s 2>/dev/null | tr -d '% ')
+    case "$bat" in
+        ''|*[!0-9]*) bat="" ;;
+    esac
+    sync_time=$(TZ="$TZ_TW" date '+%m/%d %H:%M' 2>/dev/null)
+
+    if [ -n "$bat" ] && [ "$bat" -le 15 ]; then
+        mode="low"
+        layout="low:${#bat}"
+    else
+        mode="normal"
+        bat_label="${bat:-?}"
+        layout="normal:${#bat_label}:${#sync_time}"
+    fi
+
+    # 若疊印的文字位置或長度與上次不同（低電量 ↔ 一般、Bat 100% ↔ 85%），
+    # 且本輪沒有全刷，先用現有圖檔重刷一次白底，避免舊字殘留。
+    if [ "${REFRESHED_THIS_CYCLE:-0}" != "1" ] && [ -f "$OVERLAY_STATE_FILE" ]; then
+        prev=$(cat "$OVERLAY_STATE_FILE" 2>/dev/null)
+        if [ "$prev" != "$layout" ] && [ -f "$IMG_CUR" ]; then
+            log "疊印版面變更（$prev -> $layout），重刷現有畫面"
+            eips -c >/dev/null 2>&1
+            sleep 1
+            eips -g "$IMG_CUR" >/dev/null 2>&1
+            sleep 1
+        fi
+    fi
+
+    if [ "$mode" = "low" ]; then
+        eips 16 38 "!! LOW BATTERY (${bat}%) !!"
+    else
+        eips 2 38 "Sync: $sync_time"
+        eips 36 38 "Bat: ${bat:-?}%"
+    fi
+    printf '%s' "$layout" > "$OVERLAY_STATE_FILE" 2>/dev/null
+}
+
+# ===== 下載、驗證、刷新 ===============================================
+
+process_download() {
+    local rc new_md5 cur_md5 need_refresh reason screen_ok
+    rm -f "$IMG_TMP" "$HEADER_TMP"
+
+    "$CURL_BIN" -sSL --max-time "$CURL_MAX_TIME" -D "$HEADER_TMP" -o "$IMG_TMP" "$BOARD_URL"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        log "下載看板圖片失敗（curl 結束碼 $rc），保留現有畫面"
+        rm -f "$IMG_TMP"
+        return 1
+    fi
+
+    sync_clock_from_headers
+
+    if ! is_valid_png "$IMG_TMP"; then
+        log "下載檔案未通過 PNG 驗證（需 > ${MIN_PNG_BYTES} bytes 且檔頭為 89 50 4E 47），保留現有畫面"
+        rm -f "$IMG_TMP"
+        return 1
+    fi
+
+    new_md5=$(md5sum "$IMG_TMP" 2>/dev/null | cut -d' ' -f1)
+    cur_md5=""
+    [ -f "$IMG_CUR" ] && cur_md5=$(md5sum "$IMG_CUR" 2>/dev/null | cut -d' ' -f1)
+    checks_since_refresh=$((checks_since_refresh + 1))
+
+    if [ -z "$new_md5" ]; then
+        log "無法計算 md5，略過本輪更新"
+        checks_since_refresh=$((checks_since_refresh - 1))
+        rm -f "$IMG_TMP"
+        return 1
+    fi
+
+    need_refresh=0
+    reason=""
+    if [ "$new_md5" != "$cur_md5" ]; then
+        need_refresh=1
+        reason="內容變更"
+    elif [ "$checks_since_refresh" -ge "$FORCE_REFRESH_EVERY" ]; then
+        need_refresh=1
+        reason="每 ${FORCE_REFRESH_EVERY} 次定期全刷除殘影"
+    fi
+
+    screen_ok=1
+    if [ "$need_refresh" = "1" ]; then
+        log "更新畫面（$reason）"
+        eips -c
+        sleep 1
+        if eips -g "$IMG_TMP"; then
+            sleep 1
+            mv -f "$IMG_TMP" "$IMG_CUR"
+            REFRESHED_THIS_CYCLE=1
+            checks_since_refresh=0
+        else
+            log "eips -g 執行失敗，保留舊圖"
+            screen_ok=0
+            rm -f "$IMG_TMP"
+        fi
+    else
+        log "看板內容未變更（md5 $new_md5），僅更新底部疊印"
+        rm -f "$IMG_TMP"
+    fi
+
+    if [ "$screen_ok" = "1" ]; then
+        overlay_status
+    fi
+    return 0
+}
+
+# ===== 睡眠時間計算 ===================================================
+
+compute_sleep_seconds() {
+    local hm hour minute now_sec target mode
+    hm=$(TZ="$TZ_TW" date '+%H %M' 2>/dev/null)
+    set -- $hm
+    hour="${1:-0}"
+    minute="${2:-0}"
+    # 去除前導 0，避免 ash 以八進位解讀（例如 08）
+    hour=${hour#0}
+    minute=${minute#0}
+    case "$hour" in ''|*[!0-9]*) hour=0 ;; esac
+    case "$minute" in ''|*[!0-9]*) minute=0 ;; esac
+    now_sec=$((hour * 3600 + minute * 60))
+
+    if [ "$hour" -ge 15 ] && [ "$hour" -lt 22 ]; then
+        # 活躍時段 15:00–21:59：每小時更新
+        mode="active"
+        SLEEP_SEC=3600
+    elif [ "$hour" -ge 6 ] && [ "$hour" -lt 8 ]; then
+        # 早晨 06:00–07:59：睡到今日 15:55
+        mode="morning"
+        target=$((15 * 3600 + 55 * 60))
+        SLEEP_SEC=$((target - now_sec))
+    elif [ "$hour" -ge 22 ] || [ "$hour" -lt 6 ]; then
+        # 夜間 22:00–隔日 05:59：睡到下一個 06:15
+        mode="night"
+        target=$((6 * 3600 + 15 * 60))
+        if [ "$hour" -ge 22 ]; then
+            SLEEP_SEC=$((86400 - now_sec + target))
+        else
+            SLEEP_SEC=$((target - now_sec))
+        fi
+    else
+        # 08:00–14:59（規格未定義的緩衝時段，例如剛開機）：睡到今日 15:55
+        mode="idle"
+        target=$((15 * 3600 + 55 * 60))
+        SLEEP_SEC=$((target - now_sec))
+    fi
+
+    if [ "$SLEEP_SEC" -lt 60 ]; then
+        SLEEP_SEC=60
+    fi
+
+    log "休眠規劃：mode=$mode now=$(printf '%02d:%02d' "$hour" "$minute") sleep=${SLEEP_SEC}s"
+}
+
+# ===== 主迴圈 =========================================================
+
+on_signal() {
+    log "收到終止訊號，結束看板更新迴圈 (pid $$)"
+    wifi_off
+    rm -f "$PID_FILE" 2>/dev/null
+    exit 0
+}
+
+main() {
+    mkdir -p "$STATE_DIR" 2>/dev/null
+    echo "$$" > "$PID_FILE" 2>/dev/null
+    log "===== update.sh 啟動 (pid $$) ====="
+    rotate_log
+
+    # 停用螢幕保護程式，避免休眠期間被待機畫面覆蓋
+    lipc-set-prop com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1
+
+    if [ ! -x "$CURL_BIN" ]; then
+        log "警告：找不到可執行的 curl：$CURL_BIN"
+    fi
+
+    checks_since_refresh=0
+
+    while :; do
+        rotate_log
+        REFRESHED_THIS_CYCLE=0
+
+        wifi_on
+        if wait_for_wifi; then
+            log "Wi-Fi 已連線"
+            process_download
+        else
+            log "Wi-Fi 連線逾時（等待 ${WIFI_WAIT_SEC} 秒），保留現有畫面"
+        fi
+        wifi_off
+
+        compute_sleep_seconds
+        if rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC"; then
+            :
+        else
+            log "rtcwake -d /dev/rtc1 失敗，改試系統預設 RTC"
+            if rtcwake -m mem -s "$SLEEP_SEC"; then
+                :
+            else
+                log "rtcwake 失敗，改為 sleep 300 秒後重試"
+                sleep 300
+            fi
+        fi
+        sleep 3
+    done
+}
+
+trap on_signal TERM INT
+trap '' HUP
+main

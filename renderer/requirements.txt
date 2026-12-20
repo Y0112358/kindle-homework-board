@@ -1,0 +1,2 @@
+Pillow>=10.0.0
+tzdata; sys_platform == "win32"

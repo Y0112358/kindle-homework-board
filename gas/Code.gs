@@ -1,0 +1,714 @@
+/**
+ * Code.gs — Kindle 作業看板 Web App 後端
+ *
+ * 部署設定：Execute as: Me、Who has access: Anyone
+ * 驗證：每個公開函式第一個參數皆為 pin，與 ScriptProperty APP_PIN 比對，失敗回傳 Unauthorized。
+ *
+ * 所有提供給 google.script.run 的公開函式皆回傳標準格式：
+ *   { ok: true, data: ... } 或 { ok: false, error: '...' }
+ *
+ * 指令碼屬性（專案設定 → 指令碼屬性）：
+ *   APP_PIN           必填，4～6 位數 PIN（前端登入用）
+ *   CSV_TOKEN         必填，隨機字串；GitHub Actions 透過 Web App 的 CSV 端點讀取資料：
+ *                       <WEB_APP_URL>?action=csv&sheet=tasks&key=<CSV_TOKEN>
+ *                       <WEB_APP_URL>?action=csv&sheet=schedule&key=<CSV_TOKEN>
+ *   GH_TOKEN          選配，GitHub PAT（看板儲存庫 Actions: read and write），供「立即更新看板」按鈕使用
+ *   GH_REPO           選配，owner/repo（看板專案所在的 GitHub 儲存庫）
+ *   GH_WORKFLOW_ID    選配，workflow 檔名或 ID，預設 kindle-board.yml
+ *   GH_REF            選配，dispatch 要執行的分支，預設 main
+ */
+
+var CODE_TZ_ = 'Asia/Taipei';
+var CODE_TASKS_SHEET_ = 'Tasks';
+var CODE_SCHEDULE_SHEET_ = 'Schedule';
+var CODE_CATEGORIES_ = ['國語', '數學', '英語', '自然', '社會', '例行', '其他'];
+
+/* =====================================================================
+ * Web App 入口
+ * ===================================================================== */
+
+function doGet(e) {
+  var params = (e && e.parameter) || {};
+  // GitHub Actions 產圖引擎使用的唯讀 CSV 端點（來源仍是 Google Sheets，不需另外「發布到網路」）：
+  //   <WEB_APP_URL>?action=csv&sheet=tasks&key=<CSV_TOKEN>
+  //   <WEB_APP_URL>?action=csv&sheet=schedule&key=<CSV_TOKEN>
+  if (params.action === 'csv') {
+    return codeServeCsv_(params);
+  }
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle('作業看板管理')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/* =====================================================================
+ * 公開 API（供 google.script.run 呼叫）
+ * ===================================================================== */
+
+/**
+ * 驗證 PIN 是否正確。
+ */
+function verifyPin(pin) {
+  try {
+    assertPin_(pin);
+    return ok_(true);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 回傳今日日期（Asia/Taipei）、所有「未過期或未完成」的 Tasks（含 DAILY）以及 Schedule 全週課表。
+ * 排除：未來日期（date > today）、昨日以前且已完成（date < today && done == TRUE）。
+ */
+function getBoardData(pin) {
+  try {
+    assertPin_(pin);
+    var today = Utilities.formatDate(new Date(), CODE_TZ_, 'yyyy-MM-dd');
+    var todayKey = codeParseDateKey_(today);
+    var all = readTasks_();
+
+    // 容錯：若有人在 Google Sheets 手動新增列而沒有 id，自動補上 UUID，
+    // 讓手機端仍可切換／刪除該列。
+    codeBackfillMissingIds_(all);
+
+    var tasks = [];
+    for (var i = 0; i < all.length; i++) {
+      var t = all[i];
+      if (!t.task) continue;
+      var overdue = false;
+      if (t.date === 'DAILY') {
+        overdue = false;
+      } else {
+        var key = codeParseDateKey_(t.date);
+        if (key === null) continue;                 // 無法解析的日期不顯示
+        if (key > todayKey) continue;               // 未來日期不顯示
+        if (key < todayKey && t.done) continue;     // 昨日以前已完成不顯示
+        overdue = (key < todayKey) && !t.done;
+      }
+      tasks.push({
+        id: t.id,
+        date: t.date,
+        category: t.category,
+        task: t.task,
+        note: t.note,
+        done: t.done,
+        overdue: overdue
+      });
+    }
+
+    tasks.sort(function (a, b) {
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      var ra = codeTaskRank_(a, todayKey);
+      var rb = codeTaskRank_(b, todayKey);
+      if (ra !== rb) return ra - rb;
+      var ka = codeParseDateKey_(a.date) || 0;
+      var kb = codeParseDateKey_(b.date) || 0;
+      return ka - kb; // 逾期：舊→新；未來：近→遠
+    });
+
+    return ok_({
+      today: today,
+      tasks: tasks,
+      schedule: readSchedule_()
+    });
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 新增一筆任務：payload = { date, category, task, note }
+ * 後端自動生成 id 並寫入 done = FALSE。date 可為 YYYY-MM-DD、YYYY/MM/DD 或 DAILY。
+ */
+function addTask(pin, payload) {
+  try {
+    assertPin_(pin);
+    if (!payload || typeof payload !== 'object') throw new Error('參數錯誤');
+
+    var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || CODE_TZ_;
+    var rawDate = payload.date === null || payload.date === undefined ? '' : String(payload.date).trim();
+    if (!rawDate) rawDate = Utilities.formatDate(new Date(), CODE_TZ_, 'yyyy-MM-dd');
+    var date = codeNormalizeDate_(rawDate, tz);
+    if (date !== 'DAILY' && codeParseDateKey_(date) === null) {
+      throw new Error('日期格式須為 YYYY-MM-DD 或 DAILY');
+    }
+
+    var category = String(payload.category === null || payload.category === undefined ? '' : payload.category).trim();
+    if (!category) category = '其他';
+    if (CODE_CATEGORIES_.indexOf(category) === -1) {
+      throw new Error('科目不合法，請選擇：' + CODE_CATEGORIES_.join('、'));
+    }
+
+    var task = String(payload.task === null || payload.task === undefined ? '' : payload.task)
+      .replace(/\r\n?/g, '\n')
+      .trim();
+    if (!task) throw new Error('請輸入任務內容');
+    if (task.length > 500) throw new Error('任務內容過長（最多 500 字）');
+
+    var note = String(payload.note === null || payload.note === undefined ? '' : payload.note)
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (note.length > 200) note = note.slice(0, 200);
+
+    var created = withScriptLock_(function () {
+      var sheet = getTasksSheet_();
+      var lastCol = Math.max(sheet.getLastColumn(), 1);
+      var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+      var col = codeHeaderMap_(header);
+      var required = ['id', 'date', 'category', 'task', 'note', 'done'];
+      for (var r = 0; r < required.length; r++) {
+        if (col[required[r]] === undefined) {
+          throw new Error('Tasks 標題列缺少 ' + required[r] + ' 欄位，請重新執行 setupSheets()');
+        }
+      }
+
+      var id = Utilities.getUuid();
+      var row = [];
+      for (var c = 0; c < lastCol; c++) row.push('');
+      row[col.id] = id;
+      row[col.date] = date;
+      row[col.category] = category;
+      row[col.task] = codePlainText_(task);
+      row[col.note] = codePlainText_(note);
+      row[col.done] = false;
+
+      // 優先寫入第一個空白列（核取方塊預設的 FALSE 不算資料），讓 setupSheets() 預先插入的
+      // F2:F500 核取方塊可直接沿用，資料也會從第 2 列開始累積，而不是被擠到第 501 列之後。
+      var nextRow = codeFindFreeTaskRow_(sheet, col, lastCol);
+
+      // 先設純文字格式再寫入，避免 = 開頭的文字被當成公式
+      sheet.getRange(nextRow, col.date + 1).setNumberFormat('@');
+      sheet.getRange(nextRow, col.task + 1).setNumberFormat('@');
+      sheet.getRange(nextRow, col.note + 1).setNumberFormat('@');
+      sheet.getRange(nextRow, 1, 1, lastCol).setValues([row]);
+      sheet.getRange(nextRow, col.done + 1).insertCheckboxes();
+
+      return { id: id, date: date, category: category, task: task, note: note, done: false };
+    });
+
+    return ok_(created);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 依 id 切換（或設定）該列的 done 狀態。
+ * done 省略時改為反轉目前狀態；有給值時以 boolean 寫入。
+ */
+function toggleTask(pin, id, done) {
+  try {
+    assertPin_(pin);
+    id = String(id === null || id === undefined ? '' : id).trim();
+    if (!id) throw new Error('缺少任務 id');
+
+    var result = withScriptLock_(function () {
+      var sheet = getTasksSheet_();
+      var col = codeTasksHeaderColumns_(sheet);
+      var lastRow = sheet.getLastRow();
+      if (lastRow < 2) throw new Error('找不到任務');
+
+      var ids = sheet.getRange(2, col.id + 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        if (String(ids[i][0]).trim() === id) {
+          var row = i + 2;
+          var cell = sheet.getRange(row, col.done + 1);
+          var newDone;
+          if (done === undefined || done === null) {
+            newDone = !codeIsTrue_(cell.getValue());
+          } else {
+            newDone = codeIsTrue_(done);
+          }
+          cell.setValue(newDone);
+          return { id: id, done: newDone };
+        }
+      }
+      throw new Error('找不到任務（可能已被刪除）');
+    });
+
+    return ok_(result);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 依 id 刪除該列。
+ */
+function deleteTask(pin, id) {
+  try {
+    assertPin_(pin);
+    id = String(id === null || id === undefined ? '' : id).trim();
+    if (!id) throw new Error('缺少任務 id');
+
+    var result = withScriptLock_(function () {
+      var sheet = getTasksSheet_();
+      var col = codeTasksHeaderColumns_(sheet);
+      var lastRow = sheet.getLastRow();
+      if (lastRow < 2) throw new Error('找不到任務');
+
+      var ids = sheet.getRange(2, col.id + 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        if (String(ids[i][0]).trim() === id) {
+          sheet.deleteRow(i + 2);
+          return { id: id, deleted: true };
+        }
+      }
+      throw new Error('找不到任務（可能已被刪除）');
+    });
+
+    return ok_(result);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 更新指定星期幾（1~5）的課表節次與攜帶物品；找不到該 weekday 列時自動新增。
+ */
+function updateSchedule(pin, weekday, periods, items) {
+  try {
+    assertPin_(pin);
+    var wd = Number(weekday);
+    if (!(wd >= 1 && wd <= 5) || Math.floor(wd) !== wd) {
+      throw new Error('weekday 必須是 1～5 的整數');
+    }
+
+    var p = codePlainText_(
+      String(periods === null || periods === undefined ? '' : periods).replace(/\r\n?/g, '\n').trim()
+    );
+    var it = codePlainText_(
+      String(items === null || items === undefined ? '' : items).replace(/\r\n?/g, '\n').trim()
+    );
+    if (p.length > 300) throw new Error('節次內容過長（最多 300 字）');
+    if (it.length > 300) throw new Error('攜帶物品過長（最多 300 字）');
+
+    var saved = withScriptLock_(function () {
+      var sheet = getScheduleSheet_();
+      var lastRow = sheet.getLastRow();
+      var lastCol = Math.max(sheet.getLastColumn(), 3);
+      var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+      var col = codeHeaderMap_(header);
+      if (col.weekday === undefined || col.periods === undefined || col.items === undefined) {
+        throw new Error('Schedule 標題列格式錯誤，請重新執行 setupSheets()');
+      }
+
+      var targetRow = -1;
+      if (lastRow >= 2) {
+        var wdVals = sheet.getRange(2, col.weekday + 1, lastRow - 1, 1).getValues();
+        for (var i = 0; i < wdVals.length; i++) {
+          if (Number(wdVals[i][0]) === wd) {
+            targetRow = i + 2;
+            break;
+          }
+        }
+      }
+      if (targetRow === -1) {
+        targetRow = Math.max(lastRow + 1, 2);
+        sheet.getRange(targetRow, col.weekday + 1).setValue(wd);
+        sheet.getRange(targetRow, col.weekday + 1).setNumberFormat('0');
+      }
+      sheet.getRange(targetRow, col.periods + 1).setNumberFormat('@').setValue(p);
+      sheet.getRange(targetRow, col.items + 1).setNumberFormat('@').setValue(it);
+
+      return { weekday: wd, periods: p, items: it };
+    });
+
+    return ok_(saved);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * （選配）呼叫 GitHub Actions workflow_dispatch，立即觸發看板產圖。
+ * 需要指令碼屬性 GH_TOKEN、GH_REPO；可選 GH_WORKFLOW_ID（預設 kindle-board.yml）、GH_REF（預設 main）。
+ */
+function triggerBoardRender(pin) {
+  try {
+    assertPin_(pin);
+    var props = getScriptProps_();
+    var token = props.getProperty('GH_TOKEN');
+    var repo = props.getProperty('GH_REPO');
+    var workflow = (props.getProperty('GH_WORKFLOW_ID') || 'kindle-board.yml').trim();
+    var ref = (props.getProperty('GH_REF') || 'main').trim();
+
+    if (!token || !repo) {
+      throw new Error('尚未設定 GH_TOKEN 與 GH_REPO 指令碼屬性');
+    }
+    var m = String(repo).trim().match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+    if (!m) throw new Error('GH_REPO 格式須為 owner/repo');
+
+    var url = 'https://api.github.com/repos/' +
+      encodeURIComponent(m[1]) + '/' + encodeURIComponent(m[2]) +
+      '/actions/workflows/' + encodeURIComponent(workflow) + '/dispatches';
+
+    var res = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'kindle-homework-board-gas'
+      },
+      payload: JSON.stringify({ ref: ref }),
+      muteHttpExceptions: true
+    });
+
+    var code = res.getResponseCode();
+    if (code === 204 || code === 200) {
+      return ok_({ triggered: true, status: code, workflow: workflow, ref: ref });
+    }
+    var body = '';
+    try {
+      body = res.getContentText() || '';
+    } catch (e) {
+      body = '';
+    }
+    if (body.length > 200) body = body.slice(0, 200) + '…';
+    throw new Error('GitHub API 回應 ' + code + (body ? '：' + body : ''));
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/* =====================================================================
+ * 內部輔助函式
+ * ===================================================================== */
+
+function getScriptProps_() {
+  return PropertiesService.getScriptProperties();
+}
+
+function assertPin_(pin) {
+  var expected = getScriptProps_().getProperty('APP_PIN');
+  if (!expected) {
+    throw new Error('APP_PIN 尚未設定，請在 Apps Script 專案設定的指令碼屬性中設定 APP_PIN');
+  }
+  if (pin === null || pin === undefined || String(pin) !== String(expected)) {
+    throw new Error('Unauthorized');
+  }
+}
+
+function ok_(data) {
+  return { ok: true, data: data };
+}
+
+function fail_(message) {
+  return { ok: false, error: message };
+}
+
+function errMessage_(err) {
+  return err && err.message ? err.message : String(err);
+}
+
+function withScriptLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('系統忙碌中，請稍後再試');
+  }
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getTasksSheet_() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CODE_TASKS_SHEET_);
+  if (!sheet) throw new Error('找不到 Tasks 工作表，請先執行 Setup.gs 的 setupSheets()');
+  return sheet;
+}
+
+function getScheduleSheet_() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CODE_SCHEDULE_SHEET_);
+  if (!sheet) throw new Error('找不到 Schedule 工作表，請先執行 Setup.gs 的 setupSheets()');
+  return sheet;
+}
+
+function codeHeaderMap_(headerRow) {
+  var map = {};
+  for (var i = 0; i < headerRow.length; i++) {
+    var key = String(headerRow[i] === null || headerRow[i] === undefined ? '' : headerRow[i])
+      .trim()
+      .toLowerCase();
+    if (key && map[key] === undefined) map[key] = i;
+  }
+  return map;
+}
+
+function codeTasksHeaderColumns_(sheet) {
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var col = codeHeaderMap_(header);
+  var required = ['id', 'date', 'category', 'task', 'note', 'done'];
+  for (var i = 0; i < required.length; i++) {
+    if (col[required[i]] === undefined) {
+      throw new Error('Tasks 標題列缺少 ' + required[i] + ' 欄位，請重新執行 setupSheets()');
+    }
+  }
+  return col;
+}
+
+function pad2_(n) {
+  return (n < 10 ? '0' : '') + n;
+}
+
+function codeIsTrue_(value) {
+  if (value === true) return true;
+  if (typeof value === 'string') {
+    var s = value.trim().toLowerCase();
+    return s === 'true' || s === 'yes';
+  }
+  return false;
+}
+
+/**
+ * 將儲存格的值正規化成 'YYYY-MM-DD' 或 'DAILY'（無效值原樣回傳）。
+ */
+function codeNormalizeDate_(value, tz) {
+  if (value === null || value === undefined) return '';
+  if (Object.prototype.toString.call(value) === '[object Date]') {
+    return Utilities.formatDate(value, tz || CODE_TZ_, 'yyyy-MM-dd');
+  }
+  var s = String(value).trim();
+  if (!s) return '';
+  if (/^daily$/i.test(s)) return 'DAILY';
+  var m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/);
+  if (m) {
+    var y = Number(m[1]);
+    var mo = Number(m[2]);
+    var d = Number(m[3]);
+    var dt = new Date(Date.UTC(y, mo - 1, d));
+    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d) {
+      return m[1] + '-' + pad2_(mo) + '-' + pad2_(d);
+    }
+  }
+  return s;
+}
+
+/**
+ * 將 'YYYY-MM-DD' 轉成可比較的數字 yyyymmdd；非日期（含 DAILY）回傳 null。
+ */
+function codeParseDateKey_(value) {
+  var m = String(value === null || value === undefined ? '' : value).trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  var y = Number(m[1]);
+  var mo = Number(m[2]);
+  var d = Number(m[3]);
+  var dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return y * 10000 + mo * 100 + d;
+}
+
+function codeTaskRank_(task, todayKey) {
+  if (task.date === 'DAILY') return 2;
+  var key = codeParseDateKey_(task.date);
+  if (key === null) return 3;
+  if (key < todayKey) return 0;
+  if (key === todayKey) return 1;
+  return 3;
+}
+
+/**
+ * 防止文字被 Google Sheets 當成公式（開頭為 = 時加上單引號前綴）。
+ * 呼叫端已將目標儲存格設為純文字格式 '@'。
+ */
+function codePlainText_(s) {
+  if (!s) return '';
+  return /^=/.test(s) ? "'" + s : s;
+}
+
+/**
+ * 找出 Tasks 第一個可寫入的空白列：id 與 task 欄皆為空（核取方塊的 FALSE 不算資料）。
+ * 找不到時回傳最後一列 + 1。
+ */
+function codeFindFreeTaskRow_(sheet, col, lastCol) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 2;
+  var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  for (var i = 0; i < values.length; i++) {
+    var idVal = String(values[i][col.id] === null || values[i][col.id] === undefined ? '' : values[i][col.id]).trim();
+    var taskVal = String(values[i][col.task] === null || values[i][col.task] === undefined ? '' : values[i][col.task]).trim();
+    if (!idVal && !taskVal) return i + 2;
+  }
+  return lastRow + 1;
+}
+
+/* =====================================================================
+ * 唯讀 CSV 端點（doGet?action=csv，供 GitHub Actions 產圖引擎使用）
+ * ===================================================================== */
+
+function codeServeCsv_(params) {
+  var expected = getScriptProps_().getProperty('CSV_TOKEN');
+  var provided = String(params.key === null || params.key === undefined ? '' : params.key);
+  if (!expected || provided !== String(expected)) {
+    return ContentService.createTextOutput('Unauthorized').setMimeType(ContentService.MimeType.TEXT);
+  }
+  var which = String(params.sheet || 'tasks').trim().toLowerCase();
+  var sheetName = which === 'schedule' ? CODE_SCHEDULE_SHEET_ : (which === 'tasks' ? CODE_TASKS_SHEET_ : '');
+  if (!sheetName) {
+    return ContentService.createTextOutput('Unknown sheet').setMimeType(ContentService.MimeType.TEXT);
+  }
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+    if (!sheet) throw new Error('找不到 ' + sheetName + ' 工作表，請先執行 Setup.gs 的 setupSheets()');
+    var csv = codeSheetToCsv_(sheet, which);
+    return ContentService.createTextOutput(csv).setMimeType(ContentService.MimeType.CSV);
+  } catch (err) {
+    console.error('codeServeCsv_ failed: ' + (err && err.stack ? err.stack : err));
+    return ContentService.createTextOutput('Error').setMimeType(ContentService.MimeType.TEXT);
+  }
+}
+
+/**
+ * 將工作表轉成標準 CSV 文字（正確處理引號、逗號、換行；日期轉 YYYY-MM-DD）。
+ * Tasks 會略過空白列（核取方塊預設的 FALSE 列）；Schedule 只保留 weekday 1~5。
+ */
+function codeSheetToCsv_(sheet, which) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  if (lastRow < 1) return '';
+  var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || CODE_TZ_;
+  var header = [];
+  for (var h = 0; h < values[0].length; h++) {
+    header.push(String(values[0][h] === null || values[0][h] === undefined ? '' : values[0][h]).trim().toLowerCase());
+  }
+  var lines = [codeCsvRow_(values[0], tz)];
+  for (var i = 1; i < values.length; i++) {
+    var row = values[i];
+    if (which === 'tasks') {
+      var idCol = header.indexOf('id');
+      var taskCol = header.indexOf('task');
+      var idVal = idCol >= 0 ? String(row[idCol] === null || row[idCol] === undefined ? '' : row[idCol]).trim() : '';
+      var taskVal = taskCol >= 0 ? String(row[taskCol] === null || row[taskCol] === undefined ? '' : row[taskCol]).trim() : '';
+      if (!idVal && !taskVal) continue;
+    } else {
+      var wd = Number(row[0]);
+      if (!(wd >= 1 && wd <= 5) || Math.floor(wd) !== wd) continue;
+    }
+    lines.push(codeCsvRow_(row, tz));
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
+function codeCsvRow_(row, tz) {
+  var cells = [];
+  for (var i = 0; i < row.length; i++) {
+    var cell = row[i];
+    var s;
+    if (cell === null || cell === undefined) s = '';
+    else if (Object.prototype.toString.call(cell) === '[object Date]') s = Utilities.formatDate(cell, tz, 'yyyy-MM-dd');
+    else if (cell === true) s = 'TRUE';
+    else if (cell === false) s = 'FALSE';
+    else s = String(cell);
+    if (/[",\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+    cells.push(s);
+  }
+  return cells.join(',');
+}
+
+function readTasks_() {
+  var sheet = getTasksSheet_();
+  var lastRow = sheet.getLastRow();
+  var out = [];
+  if (lastRow < 2) return out;
+
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var col = codeHeaderMap_(header);
+  var required = ['id', 'date', 'task'];
+  for (var r = 0; r < required.length; r++) {
+    if (col[required[r]] === undefined) {
+      throw new Error('Tasks 標題列缺少 ' + required[r] + ' 欄位，請重新執行 setupSheets()');
+    }
+  }
+
+  var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || CODE_TZ_;
+  var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    var id = String(row[col.id] === null || row[col.id] === undefined ? '' : row[col.id]).trim();
+    var task = String(row[col.task] === null || row[col.task] === undefined ? '' : row[col.task]).trim();
+    var date = codeNormalizeDate_(row[col.date], tz);
+    if (!id && !task) continue; // 空白列
+    if (!date) continue;
+
+    out.push({
+      row: i + 2,
+      id: id,
+      date: date,
+      category: String(col.category !== undefined && row[col.category] !== null && row[col.category] !== undefined
+        ? row[col.category] : '').trim(),
+      task: task,
+      note: String(col.note !== undefined && row[col.note] !== null && row[col.note] !== undefined
+        ? row[col.note] : '').trim(),
+      done: col.done !== undefined ? codeIsTrue_(row[col.done]) : false
+    });
+  }
+  return out;
+}
+
+function readSchedule_() {
+  var sheet = getScheduleSheet_();
+  var lastRow = sheet.getLastRow();
+  var byDay = {};
+  for (var d = 1; d <= 5; d++) {
+    byDay[d] = { weekday: d, periods: '', items: '' };
+  }
+  if (lastRow >= 2) {
+    var lastCol = Math.max(sheet.getLastColumn(), 3);
+    var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    var col = codeHeaderMap_(header);
+    if (col.weekday === undefined || col.periods === undefined || col.items === undefined) {
+      throw new Error('Schedule 標題列格式錯誤，請重新執行 setupSheets()');
+    }
+    var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    for (var i = 0; i < values.length; i++) {
+      var row = values[i];
+      var wd = Number(row[col.weekday]);
+      if (!(wd >= 1 && wd <= 5) || Math.floor(wd) !== wd) continue;
+      byDay[wd] = {
+        weekday: wd,
+        periods: String(row[col.periods] === null || row[col.periods] === undefined ? '' : row[col.periods]).trim(),
+        items: String(row[col.items] === null || row[col.items] === undefined ? '' : row[col.items]).trim()
+      };
+    }
+  }
+  return [1, 2, 3, 4, 5].map(function (d) { return byDay[d]; });
+}
+
+/**
+ * 為缺少 id 的任務列補上 UUID（例如使用者直接在 Google Sheets 手動新增）。
+ * 取不到鎖時放棄，下次讀取再補。
+ */
+function codeBackfillMissingIds_(tasks) {
+  var missing = [];
+  for (var i = 0; i < tasks.length; i++) {
+    if (!tasks[i].id && tasks[i].task) missing.push(tasks[i]);
+  }
+  if (!missing.length) return;
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    var sheet = getTasksSheet_();
+    var lastCol = Math.max(sheet.getLastColumn(), 1);
+    var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    var col = codeHeaderMap_(header);
+    if (col.id === undefined) return;
+    for (var m = 0; m < missing.length; m++) {
+      var newId = Utilities.getUuid();
+      var cell = sheet.getRange(missing[m].row, col.id + 1);
+      cell.setNumberFormat('@').setValue(newId);
+      missing[m].id = newId;
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "name": "Start Homework Board",
+      "priority": 1,
+      "action": "start.sh",
+      "params": ""
+    },
+    {
+      "name": "Stop Homework Board",
+      "priority": 2,
+      "action": "stop.sh",
+      "params": ""
+    }
+  ]
+}

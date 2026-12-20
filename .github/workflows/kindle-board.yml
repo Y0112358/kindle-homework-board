@@ -1,0 +1,123 @@
+name: Kindle Board Render
+
+on:
+  schedule:
+    # 台灣時間 (UTC+8) 15:45、16:45、…、21:45（UTC 07:45–13:45）
+    - cron: '45 7-13 * * *'
+    # 台灣時間 06:00（UTC 前一日 22:00）：早晨出門前更新今日課表與每日重置後的 DAILY 任務
+    - cron: '0 22 * * *'
+  # 支援手動執行，以及 GAS Web App 的「立即更新看板」按鈕（workflow_dispatch API）
+  workflow_dispatch:
+
+concurrency:
+  group: kindle-board
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  render-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BOARD_PATH_TOKEN: ${{ secrets.BOARD_PATH_TOKEN }}
+      TASKS_CSV_URL: ${{ secrets.TASKS_CSV_URL }}
+      SCHEDULE_CSV_URL: ${{ secrets.SCHEDULE_CSV_URL }}
+      # 預設推到「本看板儲存庫」的獨立分支 board-assets（不碰任何網站 repo、不需 GitHub Pages）。
+      # 若之後要把圖檔放到別的公開儲存庫，可設定 Repository variables：DEPLOY_REPO / DEPLOY_BRANCH。
+      DEPLOY_REPO: ${{ vars.DEPLOY_REPO || github.repository }}
+      DEPLOY_BRANCH: ${{ vars.DEPLOY_BRANCH || 'board-assets' }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Validate secrets and variables
+        run: |
+          set -euo pipefail
+          [ -n "$TASKS_CSV_URL" ] || { echo "::error::缺少 Secret：TASKS_CSV_URL（GAS Web App 的 CSV 端點網址）"; exit 1; }
+          [ -n "$SCHEDULE_CSV_URL" ] || { echo "::error::缺少 Secret：SCHEDULE_CSV_URL（GAS Web App 的 CSV 端點網址）"; exit 1; }
+          if ! printf '%s' "$BOARD_PATH_TOKEN" | grep -Eq '^[A-Za-z0-9]{16}$'; then
+            echo "::error::Secret BOARD_PATH_TOKEN 必須是 16 字元英數字串（A-Z a-z 0-9）"
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r renderer/requirements.txt
+
+      - name: Prepare CJK fonts
+        run: |
+          set -euo pipefail
+          mkdir -p renderer/fonts
+          fetch_font() {
+            local dest="$1" url="$2"
+            if [ ! -s "$dest" ]; then
+              echo "Downloading $(basename "$dest") ..."
+              curl -fsSL --retry 3 --retry-delay 2 -o "$dest" "$url"
+            fi
+          }
+          fetch_font renderer/fonts/NotoSansTC-Regular.otf \
+            "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/TC/NotoSansTC-Regular.otf"
+          fetch_font renderer/fonts/NotoSansTC-Bold.otf \
+            "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/TC/NotoSansTC-Bold.otf"
+          ls -l renderer/fonts
+
+      - name: Run renderer unit tests
+        run: python -m unittest discover -s renderer/tests -p "test_*.py" -v
+
+      - name: Render board PNG
+        env:
+          FONT_BOLD_PATH: renderer/fonts/NotoSansTC-Bold.otf
+          FONT_REGULAR_PATH: renderer/fonts/NotoSansTC-Regular.otf
+          OUTPUT_PATH: /tmp/board.png
+        run: python renderer/render_board.py
+
+      - name: Publish only when SHA-256 changed
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SRC="/tmp/board.png"
+          REL="kindle/${BOARD_PATH_TOKEN}/board.png"
+          test -s "$SRC" || { echo "::error::找不到產圖結果 /tmp/board.png"; exit 1; }
+
+          mkdir -p deploy-repo
+          cd deploy-repo
+          git init -q
+          git remote add origin "https://github.com/${DEPLOY_REPO}.git"
+          # 以 http.extraheader 傳遞權杖，避免寫進遠端 URL 或 log
+          AUTH=$(printf 'x-access-token:%s' "$DEPLOY_TOKEN" | base64 -w0)
+          git config http.extraheader "AUTHORIZATION: basic ${AUTH}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin "$DEPLOY_BRANCH" >/dev/null 2>&1; then
+            git fetch -q --depth 1 origin "$DEPLOY_BRANCH"
+            git checkout -q -B "$DEPLOY_BRANCH" FETCH_HEAD
+          else
+            echo "部署分支 $DEPLOY_BRANCH 尚不存在，建立孤兒分支。"
+            git checkout -q --orphan "$DEPLOY_BRANCH"
+          fi
+
+          if [ -f "$REL" ] && \
+             [ "$(sha256sum "$SRC" | cut -d' ' -f1)" = "$(sha256sum "$REL" | cut -d' ' -f1)" ]; then
+            echo "SHA-256 相同：看板內容未變更，跳過 commit 與 push。"
+            exit 0
+          fi
+
+          mkdir -p "$(dirname "$REL")"
+          cp "$SRC" "$REL"
+          git add "$REL"
+          if git diff --cached --quiet; then
+            echo "沒有可提交的變更，結束。"
+            exit 0
+          fi
+          git commit -q -m "chore(kindle): update board.png [skip ci]"
+          git push -q origin "HEAD:${DEPLOY_BRANCH}"
+          echo "已更新 ${DEPLOY_REPO} 分支 ${DEPLOY_BRANCH} 的 ${REL}"
+          echo "看板網址：https://raw.githubusercontent.com/${DEPLOY_REPO}/${DEPLOY_BRANCH}/${REL}"
