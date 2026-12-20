@@ -43,8 +43,14 @@ TZ_TAIPEI = ZoneInfo("Asia/Taipei")
 
 WIDTH, HEIGHT = 758, 1024
 
-HEADER_BOTTOM = 84
-TASKS_TOP = 84
+# 頂部預留給 Kindle 原生狀態列（framework 會在 y=0..~50 重繪時鐘／電量／Wi-Fi 等，
+# 若圖片從 y=0 就開始畫 Header 會被覆蓋）。預留白邊後 Header 從 y=60 開始。
+TOP_MARGIN = 60
+
+HEADER_TOP = TOP_MARGIN  # 60
+HEADER_HEIGHT = 84
+HEADER_BOTTOM = HEADER_TOP + HEADER_HEIGHT  # 144
+TASKS_TOP = HEADER_BOTTOM  # 144
 TASKS_BOTTOM = 650
 SCHEDULE_TOP = 650
 SCHEDULE_BOTTOM = 976
@@ -67,24 +73,25 @@ HEADER_DATE_FONT_SIZE = 38
 HEADER_COUNT_FONT_SIZE = 26
 
 # ---- Tasks ----
-TASKS_TOP_PAD = 6
-TASKS_BOTTOM_PAD = 6
-TASK_FONT_SIZE = 28
-NOTE_FONT_SIZE = 20
-TASK_LINE_H = 34
-NOTE_LINE_H = 22
-NOTE_INLINE_GAP = 14  # 單行任務把短備註放在右側時的最小間距
-ITEM_GAP = 4
+# 2026-12 調整：字型約放大 20%、行高與項目間距加大（電子紙上更好讀）
+TASKS_TOP_PAD = 8
+TASKS_BOTTOM_PAD = 8
+TASK_FONT_SIZE = 34  # 原 28px → +21%
+NOTE_FONT_SIZE = 24  # 原 20px → +20%
+TASK_LINE_H = 46  # 原 34px；34px 字型 + 行距
+NOTE_LINE_H = 34  # 原 22px
+NOTE_INLINE_GAP = 16  # 單行任務把短備註放在右側時的最小間距
+ITEM_GAP = 12  # 原 4px；任務項目之間的間隔
 MAX_TASK_LINES = 2
-CHECKBOX_SIZE = 26
+CHECKBOX_SIZE = 32  # 原 26px，配合字型放大
 CHECKBOX_BORDER = 3
-TEXT_LEFT = PAD_X + CHECKBOX_SIZE + 12  # 62
+TEXT_LEFT = PAD_X + CHECKBOX_SIZE + 14  # 70
 TEXT_RIGHT = WIDTH - PAD_X  # 734
-TEXT_WIDTH = TEXT_RIGHT - TEXT_LEFT  # 672
+TEXT_WIDTH = TEXT_RIGHT - TEXT_LEFT  # 664
 MAX_VISIBLE_TASKS = 10
-OVERFLOW_FONT_SIZE = 22
-OVERFLOW_LINE_H = 28
-EMPTY_FONT_SIZE = 24
+OVERFLOW_FONT_SIZE = 24
+OVERFLOW_LINE_H = 34
+EMPTY_FONT_SIZE = 28
 
 # ---- Schedule ----
 SCHEDULE_RULE_H = 3
@@ -686,8 +693,9 @@ class BoardRenderer:
     # ---- Header -----------------------------------------------------------
 
     def _render_header(self, draw: ImageDraw.ImageDraw, now: datetime, completed: int, total: int) -> None:
-        draw.rectangle([0, 0, WIDTH - 1, HEADER_BOTTOM - 1], fill=INK)
-        cy = HEADER_BOTTOM // 2
+        # y = 0..TOP_MARGIN 保持純白，留給 Kindle 原生狀態列
+        draw.rectangle([0, HEADER_TOP, WIDTH - 1, HEADER_BOTTOM - 1], fill=INK)
+        cy = HEADER_TOP + HEADER_HEIGHT // 2
         date_text = (
             f"{now.year}/{now.month:02d}/{now.day:02d} ({WEEKDAY_CHARS[now.isoweekday()]})"
         )
@@ -758,15 +766,15 @@ class BoardRenderer:
         x1 = x + s - 1
         y1 = y + s - 1
         if checked:
-            draw.rounded_rectangle([x, y, x1, y1], radius=4, fill=INK)
+            draw.rounded_rectangle([x, y, x1, y1], radius=5, fill=INK)
             draw.line(
-                [(x + 6, y + 13), (x + 11, y + 18), (x + 20, y + 8)],
+                [(x + 7, y + 16), (x + 13, y + 23), (x + 24, y + 10)],
                 fill=PAPER,
-                width=3,
+                width=4,
                 joint="curve",
             )
         else:
-            draw.rounded_rectangle([x, y, x1, y1], radius=4, outline=INK, width=CHECKBOX_BORDER)
+            draw.rounded_rectangle([x, y, x1, y1], radius=5, outline=INK, width=CHECKBOX_BORDER)
 
     # ---- Schedule ---------------------------------------------------------
 

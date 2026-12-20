@@ -308,11 +308,38 @@ class RenderOutputTests(unittest.TestCase):
         footer = img.crop((0, rb.FOOTER_TOP, rb.WIDTH, rb.HEIGHT))
         self.assertEqual(footer.getextrema(), (255, 255))
 
-        header = img.crop((0, 0, rb.WIDTH, rb.HEADER_BOTTOM))
+        header = img.crop((0, rb.HEADER_TOP, rb.WIDTH, rb.HEADER_BOTTOM))
         self.assertEqual(header.getextrema(), (0, 255))  # 黑底白字
 
         schedule = img.crop((0, rb.SCHEDULE_TOP, rb.WIDTH, rb.FOOTER_TOP))
         self.assertLess(schedule.getextrema()[0], 128)  # 課表區有黑色內容
+
+    def test_top_margin_reserved_for_kindle_status_bar(self):
+        # Kindle 原生狀態列會被 framework 重繪在畫面最上方，圖片需預留白邊避免與 Header 重疊
+        self.assertGreaterEqual(rb.TOP_MARGIN, 60)
+        self.assertEqual(rb.HEADER_TOP, rb.TOP_MARGIN)
+        self.assertEqual(rb.TASKS_TOP, rb.HEADER_BOTTOM)
+        self.assertGreater(rb.HEADER_BOTTOM + 300, rb.TASKS_TOP)  # 任務區仍有合理高度
+
+        img = self._render_fixture(datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
+        top = img.crop((0, 0, rb.WIDTH, rb.TOP_MARGIN))
+        self.assertEqual(top.getextrema(), (255, 255))
+        self.assertEqual(img.getpixel((5, rb.TOP_MARGIN - 1)), 255)
+        self.assertEqual(img.getpixel((5, rb.TOP_MARGIN + 2)), 0)  # Header 黑底從 TOP_MARGIN 開始
+        self.assertEqual(img.getpixel((5, rb.HEADER_BOTTOM + 2)), 255)
+
+    def test_task_typography_is_larger_for_eink_readability(self):
+        # 2026-12 需求：待辦字型約 +20%、行高與項目間距加大
+        self.assertGreaterEqual(rb.TASK_FONT_SIZE, 33)
+        self.assertGreaterEqual(rb.NOTE_FONT_SIZE, 24)
+        self.assertGreaterEqual(rb.TASK_LINE_H, 44)
+        self.assertGreaterEqual(rb.NOTE_LINE_H, 30)
+        self.assertGreaterEqual(rb.ITEM_GAP, 10)
+        self.assertGreaterEqual(rb.CHECKBOX_SIZE, 30)
+        self.assertGreaterEqual(self.renderer.f_task.size, 33)
+        self.assertGreaterEqual(self.renderer.f_note.size, 24)
+        self.assertEqual(rb.TASK_LINE_H, 46)
+        self.assertEqual(rb.ITEM_GAP, 12)
 
     def test_render_is_deterministic_for_same_inputs(self):
         now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
