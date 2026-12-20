@@ -315,17 +315,24 @@ class RenderOutputTests(unittest.TestCase):
         self.assertLess(schedule.getextrema()[0], 128)  # 課表區有黑色內容
 
     def test_top_margin_reserved_for_kindle_status_bar(self):
-        # Kindle 原生狀態列會被 framework 重繪在畫面最上方，圖片需預留白邊避免與 Header 重疊
-        self.assertGreaterEqual(rb.TOP_MARGIN, 60)
-        self.assertEqual(rb.HEADER_TOP, rb.TOP_MARGIN)
+        # Kindle 原生狀態列會被 framework 重繪在畫面最上方：預留約 20px 黑色區域，
+        # 與黑底 Header 連成一條，日期／已完成文字則排在 TOP_MARGIN 以下避免被壓到。
+        self.assertEqual(rb.TOP_MARGIN, 20)
+        self.assertEqual(rb.HEADER_TOP, 0)
+        self.assertEqual(rb.HEADER_BOTTOM, rb.TOP_MARGIN + rb.HEADER_BAR_HEIGHT)
+        self.assertEqual(rb.HEADER_TEXT_CENTER_Y, rb.TOP_MARGIN + rb.HEADER_BAR_HEIGHT // 2)
         self.assertEqual(rb.TASKS_TOP, rb.HEADER_BOTTOM)
-        self.assertGreater(rb.HEADER_BOTTOM + 300, rb.TASKS_TOP)  # 任務區仍有合理高度
+        self.assertGreater(rb.TASKS_BOTTOM - rb.TASKS_TOP, 400)  # 任務區仍有合理高度
 
         img = self._render_fixture(datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
         top = img.crop((0, 0, rb.WIDTH, rb.TOP_MARGIN))
-        self.assertEqual(top.getextrema(), (255, 255))
-        self.assertEqual(img.getpixel((5, rb.TOP_MARGIN - 1)), 255)
-        self.assertEqual(img.getpixel((5, rb.TOP_MARGIN + 2)), 0)  # Header 黑底從 TOP_MARGIN 開始
+        self.assertEqual(top.getextrema(), (0, 0))  # 黑色
+        # 狀態列預留區內不能有文字（整列都是純黑）
+        self.assertEqual(
+            img.crop((0, rb.TOP_MARGIN - 1, rb.WIDTH, rb.TOP_MARGIN)).getextrema(), (0, 0)
+        )
+        # Header 底部（y=HEADER_BOTTOM-1）仍是黑底，之後進入白色任務區
+        self.assertEqual(img.getpixel((5, rb.HEADER_BOTTOM - 1)), 0)
         self.assertEqual(img.getpixel((5, rb.HEADER_BOTTOM + 2)), 255)
 
     def test_task_typography_is_larger_for_eink_readability(self):

@@ -115,6 +115,10 @@ wait_for_wifi() {
         if wifi_connected; then
             return 0
         fi
+        # 有時第一次 wirelessEnable 1 沒生效（wlan0 尚未出現），每 10 秒重送一次啟用指令
+        if [ "$waited" -gt 0 ] && [ $((waited % 10)) -eq 0 ]; then
+            wifi_on
+        fi
         sleep "$WIFI_POLL_SEC"
         waited=$((waited + WIFI_POLL_SEC))
     done

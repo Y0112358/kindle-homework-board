@@ -43,14 +43,14 @@ TZ_TAIPEI = ZoneInfo("Asia/Taipei")
 
 WIDTH, HEIGHT = 758, 1024
 
-# 頂部預留給 Kindle 原生狀態列（framework 會在 y=0..~50 重繪時鐘／電量／Wi-Fi 等，
-# 若圖片從 y=0 就開始畫 Header 會被覆蓋）。預留白邊後 Header 從 y=60 開始。
-TOP_MARGIN = 60
-
-HEADER_TOP = TOP_MARGIN  # 60
-HEADER_HEIGHT = 84
-HEADER_BOTTOM = HEADER_TOP + HEADER_HEIGHT  # 144
-TASKS_TOP = HEADER_BOTTOM  # 144
+# 頂部預留給 Kindle 原生狀態列的區域（約 20px，與 Header 同為黑底，視覺上連成一條黑色狀態列）。
+# Header 的文字（日期／已完成）從 TOP_MARGIN 以下開始排版，避免被 framework 重繪的狀態列壓到。
+TOP_MARGIN = 20
+HEADER_TOP = 0
+HEADER_BAR_HEIGHT = 84  # 實際承載文字的 Header 高度
+HEADER_BOTTOM = TOP_MARGIN + HEADER_BAR_HEIGHT  # 104
+HEADER_TEXT_CENTER_Y = TOP_MARGIN + HEADER_BAR_HEIGHT // 2  # 62
+TASKS_TOP = HEADER_BOTTOM  # 104
 TASKS_BOTTOM = 650
 SCHEDULE_TOP = 650
 SCHEDULE_BOTTOM = 976
@@ -693,9 +693,9 @@ class BoardRenderer:
     # ---- Header -----------------------------------------------------------
 
     def _render_header(self, draw: ImageDraw.ImageDraw, now: datetime, completed: int, total: int) -> None:
-        # y = 0..TOP_MARGIN 保持純白，留給 Kindle 原生狀態列
+        # 整條黑底（含最上方 TOP_MARGIN 的狀態列區域），文字往下移 TOP_MARGIN 排版
         draw.rectangle([0, HEADER_TOP, WIDTH - 1, HEADER_BOTTOM - 1], fill=INK)
-        cy = HEADER_TOP + HEADER_HEIGHT // 2
+        cy = HEADER_TEXT_CENTER_Y
         date_text = (
             f"{now.year}/{now.month:02d}/{now.day:02d} ({WEEKDAY_CHARS[now.isoweekday()]})"
         )
