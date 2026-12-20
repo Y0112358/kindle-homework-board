@@ -148,8 +148,11 @@ sync_clock_from_headers() {
 
 # ===== 檔案驗證 =======================================================
 
-png_header_hex() {
-    dd if="$1" bs=1 count=8 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n\r'
+# PNG 檔頭 8 bytes (\x89PNG\r\n\x1a\n) 的 md5（以 md5sum 比對，不依賴 BusyBox od 參數相容性）
+PNG_SIG_MD5="e9dd2797018cad79186e03e8c5aec8dc"
+
+png_header_md5() {
+    head -c 8 "$1" 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1
 }
 
 is_valid_png() {
@@ -158,11 +161,18 @@ is_valid_png() {
     [ -f "$f" ] || return 1
     size=$(wc -c < "$f" 2>/dev/null | tr -d ' ')
     case "$size" in
-        ''|*[!0-9]*) return 1 ;;
+        ''|*[!0-9]*) log "PNG 驗證失敗：無法取得檔案大小"; return 1 ;;
     esac
-    [ "$size" -gt "$MIN_PNG_BYTES" ] || return 1
-    sig=$(png_header_hex "$f")
-    [ "$sig" = "89504e470d0a1a0a" ]
+    if [ "$size" -le "$MIN_PNG_BYTES" ]; then
+        log "PNG 驗證失敗：檔案太小（${size} bytes <= ${MIN_PNG_BYTES}）"
+        return 1
+    fi
+    sig=$(png_header_md5 "$f")
+    if [ "$sig" != "$PNG_SIG_MD5" ]; then
+        log "PNG 驗證失敗：檔頭不符（md5=${sig:-空}，size=${size}）"
+        return 1
+    fi
+    return 0
 }
 
 # ===== 疊印電量與同步時間（Footer 第 38 列） ===========================
@@ -228,10 +238,11 @@ process_download() {
     sync_clock_from_headers
 
     if ! is_valid_png "$IMG_TMP"; then
-        log "下載檔案未通過 PNG 驗證（需 > ${MIN_PNG_BYTES} bytes 且檔頭為 89 50 4E 47），保留現有畫面"
+        log "下載檔案未通過 PNG 驗證，保留現有畫面"
         rm -f "$IMG_TMP"
         return 1
     fi
+    log "看板 PNG 驗證通過（$(wc -c < "$IMG_TMP" 2>/dev/null | tr -d ' ') bytes）"
 
     new_md5=$(md5sum "$IMG_TMP" 2>/dev/null | cut -d' ' -f1)
     cur_md5=""
