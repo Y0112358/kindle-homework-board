@@ -76,6 +76,13 @@ wifi_connected() {
     ifconfig wlan0 2>/dev/null | grep -q "inet addr"
 }
 
+# USB 接電腦或接充電器時（isCharging=1）暫停更新與休眠，讓裝置可正常操作與掛載 USB
+is_charging() {
+    local chg
+    chg=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -d ' \r\n')
+    [ "$chg" = "1" ] || [ "$chg" = "true" ]
+}
+
 wait_for_wifi() {
     local waited
     waited=0
@@ -349,6 +356,8 @@ on_signal() {
 }
 
 main() {
+    local rtc_out rtc_rc
+
     mkdir -p "$STATE_DIR" 2>/dev/null
     echo "$$" > "$PID_FILE" 2>/dev/null
     log "===== update.sh 啟動 (pid $$) ====="
@@ -362,12 +371,28 @@ main() {
     else
         log "curl 版本：$("$CURL_BIN" -V 2>&1 | head -n 1)"
     fi
+    command -v eips >/dev/null 2>&1 || log "警告：PATH 中找不到 eips"
 
     checks_since_refresh=0
+    CHARGING_IDLE=0
 
     while :; do
         rotate_log
         REFRESHED_THIS_CYCLE=0
+
+        # USB 接電腦或接充電器時：不連網、不休眠，保持裝置可正常操作／掛載 USB
+        if is_charging; then
+            if [ "$CHARGING_IDLE" != "1" ]; then
+                CHARGING_IDLE=1
+                log "偵測到 USB／充電連線：暫停更新與休眠（拔除後自動恢復）"
+            fi
+            sleep 20
+            continue
+        fi
+        if [ "$CHARGING_IDLE" = "1" ]; then
+            CHARGING_IDLE=0
+            log "已拔除 USB／充電線：恢復看板更新迴圈"
+        fi
 
         wifi_on
         if wait_for_wifi; then
@@ -378,15 +403,25 @@ main() {
         fi
         wifi_off
 
+        # 更新途中若插上 USB／充電線，就不進入休眠，回到迴圈開頭待命
+        if is_charging; then
+            log "偵測到 USB／充電連線，本輪不快眠"
+            continue
+        fi
+
         compute_sleep_seconds
-        if rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC"; then
+        rtc_out=$(rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC" 2>&1)
+        rtc_rc=$?
+        if [ "$rtc_rc" -eq 0 ]; then
             log "rtcwake 完成，裝置已醒來，3 秒後進入下一輪"
         else
-            log "rtcwake -d /dev/rtc1 失敗，改試系統預設 RTC"
-            if rtcwake -m mem -s "$SLEEP_SEC"; then
+            log "rtcwake -d /dev/rtc1 失敗（rc=$rtc_rc）：$rtc_out"
+            rtc_out=$(rtcwake -m mem -s "$SLEEP_SEC" 2>&1)
+            rtc_rc=$?
+            if [ "$rtc_rc" -eq 0 ]; then
                 log "rtcwake（系統預設 RTC）完成，裝置已醒來，3 秒後進入下一輪"
             else
-                log "rtcwake 失敗，改為 sleep 300 秒後重試"
+                log "rtcwake（系統預設 RTC）失敗（rc=$rtc_rc）：$rtc_out；sleep 300 秒後重試"
                 sleep 300
             fi
         fi
