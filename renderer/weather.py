@@ -88,6 +88,7 @@ WMO_CODES: dict[int, tuple[str, str]] = {
     99: ("thunder", "雷雨"),
 }
 
+SWITCH_HOUR = 21  # 21:00 前顯示今日預報，21:00 起切換為明日
 RAIN_UMBRELLA_POP = 40  # 降雨機率 >= 40% → 建議攜帶雨具
 COLD_WARM_TMIN = 16  # 最低溫 < 16°C → 注意保暖外套
 
@@ -195,12 +196,12 @@ def fetch_open_meteo(
 
 
 def select_weather_panel(weather: Optional[dict], now: datetime) -> dict:
-    """依時間（<16:00 今日、>=16:00 明日）挑選要顯示的氣象，回傳給渲染器用的 panel dict。"""
+    """依時間（<21:00 今日、>=21:00 明日）挑選要顯示的氣象，回傳給渲染器用的 panel dict。"""
     w = weather if isinstance(weather, dict) else {}
     place = str(w.get("place") or DEFAULT_PLACE)
     days = w.get("days") if isinstance(w.get("days"), dict) else {}
 
-    if now.hour < 16:
+    if now.hour < SWITCH_HOUR:
         label, is_night, target = "今日", False, now.date()
     else:
         label, is_night, target = "明日", True, now.date() + timedelta(days=1)

@@ -295,7 +295,7 @@ function setupScheduleSheet_(sheet) {
     sheet.insertRowsAfter(sheet.getMaxRows(), BOARD_SCHEDULE_FORMAT_ROWS_ - sheet.getMaxRows());
   }
 
-  // 先補上缺少的 weekday 1~5 列（全新工作表會自動填入 1、2、3、4、5）
+  // 先補上缺少的 weekday 1~7 列（全新工作表會自動填入 1~7，週一～週日）
   setupEnsureWeekdays_(sheet);
 
   for (var c = 0; c < BOARD_SCHEDULE_WIDTHS_.length; c++) {
@@ -316,17 +316,17 @@ function setupScheduleSheet_(sheet) {
     .setVerticalAlignment('middle');
   dataRange.applyRowBanding(SpreadsheetApp.BandingTheme.LIGHT_GREY, false, false);
 
-  // periods（B 欄）自動換行；items（C 欄）也換行以完整顯示長清單
+  // periods（B 欄，現作為每日行程：每行一項）自動換行；items（C 欄）也換行以完整顯示長清單
   sheet.getRange(2, 2, BOARD_SCHEDULE_FORMAT_ROWS_ - 1, 1).setWrap(true);
   sheet.getRange(2, 3, BOARD_SCHEDULE_FORMAT_ROWS_ - 1, 1).setWrap(true);
 
-  // weekday 整數格式與 1~5 驗證
+  // weekday 整數格式與 1~7 驗證
   var weekdayRange = sheet.getRange(2, 1, BOARD_SCHEDULE_FORMAT_ROWS_ - 1, 1);
   weekdayRange.setNumberFormat('0').setHorizontalAlignment('center');
   var weekdayRule = SpreadsheetApp.newDataValidation()
-    .requireNumberBetween(1, 5)
+    .requireNumberBetween(1, 7)
     .setAllowInvalid(false)
-    .setHelpText('weekday 必須是 1~5 的整數（1=週一 … 5=週五）')
+    .setHelpText('weekday 必須是 1~7 的整數（1=週一 … 7=週日）')
     .build();
   weekdayRange.setDataValidation(weekdayRule);
 }
@@ -351,11 +351,11 @@ function setupEnsureWeekdays_(sheet) {
     var values = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
     for (var i = 0; i < values.length; i++) {
       var wd = Number(values[i][0]);
-      if (wd >= 1 && wd <= 5 && Math.floor(wd) === wd) existing[wd] = true;
+      if (wd >= 1 && wd <= 7 && Math.floor(wd) === wd) existing[wd] = true;
     }
   }
   var missing = [];
-  for (var d = 1; d <= 5; d++) {
+  for (var d = 1; d <= 7; d++) {
     if (!existing[d]) missing.push([d]);
   }
   if (missing.length) {

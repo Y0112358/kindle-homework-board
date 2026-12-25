@@ -18,7 +18,7 @@
                              若已停用 framework 狀態列可設 20（規格書預設）
 
 設計原則：
-    * 全程使用 Asia/Taipei 時區；16:00 切換今日／明日（氣象與課表同步）。
+    * 全程使用 Asia/Taipei 時區；21:00 切換今日／明日（氣象與每週行程同步，含週六日）。
     * 最終輸出必為 mode="L"（8-bit 灰階、無 alpha）。
     * 相同輸入（含天氣 JSON、狀態 JSON、時間）產生完全相同的像素。
 """
@@ -132,8 +132,9 @@ VISIBLE_ROWS_MANY = 8
 OVERFLOW_FONT_SIZE = 18
 
 WEEKDAY_CHARS = {1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日"}
-WEEKDAY_NAMES = {1: "週一", 2: "週二", 3: "週三", 4: "週四", 5: "週五"}
+WEEKDAY_NAMES = {1: "週一", 2: "週二", 3: "週三", 4: "週四", 5: "週五", 6: "週六", 7: "週日"}
 
+SWITCH_HOUR = 21  # 21:00 前顯示今日行程／天氣，21:00 起切換為明日
 DEFAULT_CSV_TIMEOUT = 20.0
 SYNC_CLOCK_TOKEN = "DAILY"
 ELLIPSIS = "…"
@@ -363,7 +364,7 @@ def parse_schedule_csv(text: str) -> dict[int, ScheduleDay]:
             wd = int(float(raw_wd))
         except ValueError:
             continue
-        if 1 <= wd <= 5:
+        if 1 <= wd <= 7:
             periods = (row.get("periods") or "").strip()
             items = " ".join((row.get("items") or "").split())
             days[wd] = ScheduleDay(weekday=wd, periods=periods, items=items)
@@ -371,9 +372,19 @@ def parse_schedule_csv(text: str) -> dict[int, ScheduleDay]:
 
 
 def split_periods(raw: str, max_periods: int = MAX_PERIODS) -> list[str]:
-    """以半形或全形斜線切割節次，移除空白項目並限制節數。"""
+    """（舊版相容）以半形或全形斜線切割節次，移除空白項目並限制節數。"""
     parts = [p.strip() for p in (raw or "").replace("／", "/").split("/")]
     return [p for p in parts if p][:max_periods]
+
+
+def split_daily_plan(raw: str) -> list[str]:
+    """把每日行程文字（每行一項）轉成項目清單；忽略空白行、壓縮行內空白。"""
+    lines = []
+    for line in (raw or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        text = " ".join(line.replace("\u3000", " ").split())
+        if text:
+            lines.append(text)
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -449,19 +460,19 @@ def select_tasks(tasks: Iterable[BoardTask], today: date) -> list[DisplayTask]:
 
 
 def select_schedule(today: date, now_time: Union[time, datetime]) -> tuple[int, str]:
-    """決定看板要顯示哪一天的課表與標題，回傳 (weekday 1..5, 標題字串)。
+    """決定看板要顯示哪一天的行程與標題，回傳 (weekday 1..7, 標題字串)。
 
-    * 週一～週五 且 時間 < 16:00 → 今日事（星期標籤 = 今天）
-    * 週一～週四 且 時間 >= 16:00 → 明日事（星期標籤 = 明天）
-    * 週五 >= 16:00、週六全日、週日全日 → 下週一事（星期標籤 = 週一）
+    每週行程包含週一～週日：
+    * 時間 < 21:00 → 今日行程（星期標籤 = 今天）
+    * 時間 >= 21:00 → 明日行程（星期標籤 = 明天；週日晚上標題為「下週一行程」、標籤 = 週一）
     """
     minutes = now_time.hour * 60 + now_time.minute
     wd = today.isoweekday()  # 1=Mon .. 7=Sun
-    if 1 <= wd <= 5 and minutes < 16 * 60:
-        return wd, "今日事"
-    if 1 <= wd <= 4 and minutes >= 16 * 60:
-        return wd + 1, "明日事"
-    return 1, "下週一事"
+    if minutes < SWITCH_HOUR * 60:
+        return wd, "今日行程"
+    if wd == 7:
+        return 1, "下週一行程"
+    return wd + 1, "明日行程"
 
 
 # ---------------------------------------------------------------------------
@@ -1064,26 +1075,59 @@ class BoardRenderer:
         title: str,
         weekday: Optional[int],
     ) -> dict:
-        title = (title or "今日事").strip()
-        periods_raw = split_periods(day.periods if day else "", MAX_PERIODS)
-        # ≤5 節：單欄寬鬆行高 42；6~7 節：縮減行高 34，7 節結束於 572 < 必帶物品框 592
-        row_h = SCHED_PERIOD_ROW_H_WIDE if len(periods_raw) <= 5 else SCHED_PERIOD_ROW_H_COMPACT
-        subject_font = self._font("medium", SCHED_PERIOD_FONT)
-        max_subject_w = max(40, self.lw - 42 - 4)
+        title = (title or "今日行程").strip()
+        agenda_items = split_daily_plan(day.periods if day else "")
+        n = len(agenda_items)
 
-        periods = []
-        for i, raw_subject in enumerate(periods_raw):
-            top = SCHED_PERIOD_TOP + i * row_h
-            subject = truncate_to_width(" ".join(raw_subject.split()), subject_font, max_subject_w)
-            periods.append(
+        # 依行程數量調整字型與列高：1~4 項 28px/46、5 項 26px/42、6 項 24px/38、
+        # 7 項 22px/34；超過 7 項只顯示前 6 項＋第 7 列「...尚有 N 項」。
+        if n <= 4:
+            font_size, row_h, visible, hidden = 28, 46, n, 0
+        elif n == 5:
+            font_size, row_h, visible, hidden = 26, 42, 5, 0
+        elif n == 6:
+            font_size, row_h, visible, hidden = 24, 38, 6, 0
+        elif n == 7:
+            font_size, row_h, visible, hidden = 22, 34, 7, 0
+        else:
+            font_size, row_h, visible, hidden = 22, 34, 6, n - 6
+
+        agenda_top = 332
+        baseline_offset = _round(row_h / 2.0 + 0.35 * font_size)
+        item_font = self._font("medium", font_size)
+        text_x = self.lx + 24
+        max_item_w = max(40, self.lw - 24 - 4)
+
+        rows = []
+        for i, raw in enumerate(agenda_items[:visible]):
+            row_top = agenda_top + i * row_h
+            rows.append(
                 {
-                    "n": i + 1,
-                    "subject": subject,
-                    "top": top,
-                    "num_baseline": top + 21,
-                    "subj_baseline": top + 24,
+                    "text": truncate_to_width(raw, item_font, max_item_w),
+                    "baseline": row_top + baseline_offset,
+                    "bullet_cy": row_top + row_h // 2,
                 }
             )
+
+        overflow = {"show": False, "text": "", "baseline": 0}
+        if hidden > 0:
+            row_top = agenda_top + visible * row_h
+            overflow = {
+                "show": True,
+                "text": f"...尚有 {hidden} 項",
+                "baseline": row_top + baseline_offset,
+            }
+
+        agenda = {
+            "has_items": n > 0,
+            "font": font_size,
+            "rows": rows,
+            "bullet_cx": self.lx + 8,
+            "bullet_r": 4,
+            "text_x": text_x,
+            "empty_text": "無行程安排",
+            "overflow": overflow,
+        }
 
         target_weekday: Optional[int] = None
         if weekday in WEEKDAY_NAMES:
@@ -1106,8 +1150,6 @@ class BoardRenderer:
             "title": title,
             "title_font": SCHED_TITLE_FONT,
             "badge_font": SCHED_BADGE_FONT,
-            "period_font": SCHED_PERIOD_FONT,
-            "num_font": SCHED_NUM_FONT,
             "title_x": self.lx,
             "title_y": 316,
             "badge_text": badge_text,
@@ -1115,8 +1157,7 @@ class BoardRenderer:
             "badge_y": 294,
             "badge_text_x": badge_x + 28,
             "badge_text_y": 314,
-            "has_periods": bool(periods),
-            "periods": periods,
+            "agenda": agenda,
             "items_box": {
                 "has_items": has_items,
                 "label_font": ITEMS_LABEL_FONT,

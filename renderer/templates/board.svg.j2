@@ -112,14 +112,16 @@
     <text x="{{ s.badge_text_x }}" y="{{ s.badge_text_y }}" font-size="{{ s.badge_font }}" class="bold" fill="#FFFFFF" text-anchor="middle">{{ s.badge_text }}</text>
     {% endif %}
 
-    {% if s.has_periods %}
-    {% for p in s.periods %}
-    <rect x="{{ lx }}" y="{{ p.top }}" width="28" height="28" rx="4" fill="#E8E8E8" />
-    <text x="{{ lx + 14 }}" y="{{ p.num_baseline }}" font-size="{{ s.num_font }}" class="bold" fill="#000000" text-anchor="middle">{{ p.n }}</text>
-    <text x="{{ lx + 42 }}" y="{{ p.subj_baseline }}" font-size="{{ s.period_font }}" class="medium" fill="#000000">{{ p.subject }}</text>
+    {% if s.agenda.has_items %}
+    {% for item in s.agenda.rows %}
+    <circle cx="{{ s.agenda.bullet_cx }}" cy="{{ item.bullet_cy }}" r="{{ s.agenda.bullet_r }}" fill="#000000" />
+    <text x="{{ s.agenda.text_x }}" y="{{ item.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="#000000">{{ item.text }}</text>
     {% endfor %}
+    {% if s.agenda.overflow.show %}
+    <text x="{{ s.agenda.text_x }}" y="{{ s.agenda.overflow.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="#555555">{{ s.agenda.overflow.text }}</text>
+    {% endif %}
     {% else %}
-    <text x="{{ lx }}" y="362" font-size="22" class="medium" fill="#777777">尚無課表資料</text>
+    <text x="{{ lx }}" y="362" font-size="22" class="medium" fill="#777777">{{ s.agenda.empty_text }}</text>
     {% endif %}
 
     {% if s.items_box.has_items %}

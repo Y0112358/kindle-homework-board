@@ -345,14 +345,14 @@ function deleteTask(pin, id) {
 }
 
 /**
- * 更新指定星期幾（1~5）的課表節次與攜帶物品；找不到該 weekday 列時自動新增。
+ * 更新指定星期幾（1~7，週一～週日）的當日行程（periods 欄，每行一項）與攜帶物品；找不到該 weekday 列時自動新增。
  */
 function updateSchedule(pin, weekday, periods, items) {
   try {
     assertPin_(pin);
     var wd = Number(weekday);
-    if (!(wd >= 1 && wd <= 5) || Math.floor(wd) !== wd) {
-      throw new Error('weekday 必須是 1～5 的整數');
+    if (!(wd >= 1 && wd <= 7) || Math.floor(wd) !== wd) {
+      throw new Error('weekday 必須是 1～7 的整數');
     }
 
     var p = codePlainText_(
@@ -361,7 +361,7 @@ function updateSchedule(pin, weekday, periods, items) {
     var it = codePlainText_(
       String(items === null || items === undefined ? '' : items).replace(/\r\n?/g, '\n').trim()
     );
-    if (p.length > 300) throw new Error('節次內容過長（最多 300 字）');
+    if (p.length > 300) throw new Error('行程內容過長（最多 300 字）');
     if (it.length > 300) throw new Error('攜帶物品過長（最多 300 字）');
 
     var saved = withScriptLock_(function () {
@@ -402,7 +402,8 @@ function updateSchedule(pin, weekday, periods, items) {
 }
 
 /**
- * 一次更新整週（weekday 1~5）的課表：rows = [{ weekday, periods, items }, ...]。
+ * 一次更新整週（weekday 1~7，週一～週日）的行程：rows = [{ weekday, periods, items }, ...]。
+ * periods 為當日行程文字（每行一項，沿用既有 Sheet 欄位名稱）。
  * 只更新傳入的 weekday；找不到該 weekday 列時自動新增。回傳已儲存的 rows。
  */
 function updateScheduleWeek(pin, rows) {
@@ -414,8 +415,8 @@ function updateScheduleWeek(pin, rows) {
     for (var i = 0; i < rows.length; i++) {
       var item = rows[i] || {};
       var wd = Number(item.weekday);
-      if (!(wd >= 1 && wd <= 5) || Math.floor(wd) !== wd) {
-        throw new Error('weekday 必須是 1～5 的整數');
+      if (!(wd >= 1 && wd <= 7) || Math.floor(wd) !== wd) {
+        throw new Error('weekday 必須是 1～7 的整數');
       }
       var p = codePlainText_(
         String(item.periods === null || item.periods === undefined ? '' : item.periods)
@@ -425,7 +426,7 @@ function updateScheduleWeek(pin, rows) {
         String(item.items === null || item.items === undefined ? '' : item.items)
           .replace(/\r\n?/g, '\n').trim()
       );
-      if (p.length > 300) throw new Error('第 ' + wd + ' 天的節次內容過長（最多 300 字）');
+      if (p.length > 300) throw new Error('第 ' + wd + ' 天的行程內容過長（最多 300 字）');
       if (it.length > 300) throw new Error('第 ' + wd + ' 天的攜帶物品過長（最多 300 字）');
       clean[wd] = { weekday: wd, periods: p, items: it };
     }
@@ -445,12 +446,12 @@ function updateScheduleWeek(pin, rows) {
         var wdVals = sheet.getRange(2, col.weekday + 1, lastRow - 1, 1).getValues();
         for (var r = 0; r < wdVals.length; r++) {
           var w = Number(wdVals[r][0]);
-          if (w >= 1 && w <= 5 && rowByWd[w] === undefined) rowByWd[w] = r + 2;
+          if (w >= 1 && w <= 7 && rowByWd[w] === undefined) rowByWd[w] = r + 2;
         }
       }
       var nextRow = Math.max(lastRow + 1, 2);
       var out = [];
-      for (var day = 1; day <= 5; day++) {
+      for (var day = 1; day <= 7; day++) {
         if (!clean[day]) continue;
         var targetRow = rowByWd[day];
         if (targetRow === undefined) {
@@ -772,7 +773,7 @@ function codeServeCsv_(params) {
 
 /**
  * 將工作表轉成標準 CSV 文字（正確處理引號、逗號、換行；日期轉 YYYY-MM-DD）。
- * Tasks 會略過空白列（核取方塊預設的 FALSE 列）；Schedule 只保留 weekday 1~5。
+ * Tasks 會略過空白列（核取方塊預設的 FALSE 列）；Schedule 只保留 weekday 1~7（週一～週日）。
  */
 function codeSheetToCsv_(sheet, which) {
   var lastRow = sheet.getLastRow();
@@ -795,7 +796,7 @@ function codeSheetToCsv_(sheet, which) {
       if (!idVal && !taskVal) continue;
     } else {
       var wd = Number(row[0]);
-      if (!(wd >= 1 && wd <= 5) || Math.floor(wd) !== wd) continue;
+      if (!(wd >= 1 && wd <= 7) || Math.floor(wd) !== wd) continue;
     }
     lines.push(codeCsvRow_(row, tz));
   }
@@ -864,7 +865,7 @@ function readSchedule_() {
   var sheet = getScheduleSheet_();
   var lastRow = sheet.getLastRow();
   var byDay = {};
-  for (var d = 1; d <= 5; d++) {
+  for (var d = 1; d <= 7; d++) {
     byDay[d] = { weekday: d, periods: '', items: '' };
   }
   if (lastRow >= 2) {
@@ -878,7 +879,7 @@ function readSchedule_() {
     for (var i = 0; i < values.length; i++) {
       var row = values[i];
       var wd = Number(row[col.weekday]);
-      if (!(wd >= 1 && wd <= 5) || Math.floor(wd) !== wd) continue;
+      if (!(wd >= 1 && wd <= 7) || Math.floor(wd) !== wd) continue;
       byDay[wd] = {
         weekday: wd,
         periods: String(row[col.periods] === null || row[col.periods] === undefined ? '' : row[col.periods]).trim(),
@@ -886,7 +887,7 @@ function readSchedule_() {
       };
     }
   }
-  return [1, 2, 3, 4, 5].map(function (d) { return byDay[d]; });
+  return [1, 2, 3, 4, 5, 6, 7].map(function (d) { return byDay[d]; });
 }
 
 /**

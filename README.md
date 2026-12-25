@@ -109,8 +109,8 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
    - 之後改程式碼：`clasp push --force` → `clasp version "<說明>"` → `clasp update-deployment <deploymentId> -V <版本> -d "<說明>"`，URL 不變。
 4. 手機開啟該 URL → 輸入 `APP_PIN` → 可「加到主畫面」當作 App 捷徑。
    - 首次開啟會要求 PIN，通過後儲存在 `localStorage`，之後自動登入；按右上「登出」可清除。
-   - 網頁上的 **⟳ 立即更新看板** 按鈕（固定在底部）會呼叫 `triggerBoardRender`，
-     透過 GitHub API 立刻觸發產圖；30 秒冷卻防連點。需要先設定 `GH_TOKEN`／`GH_REPO`。
+   - 網頁上的 **⟳ 立即更新看板** 按鈕（位於底部「待辦事項／每週行程」分頁列最右側）會呼叫 `triggerBoardRender`，
+     透過 GitHub API 立刻觸發產圖；30 秒冷卻防連點（按鈕文字顯示冷卻秒數）。需要先設定 `GH_TOKEN`／`GH_REPO`。
 
 ### 5. Web App 端點（`doGet`）
 
@@ -123,24 +123,28 @@ Schedule CSV： https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=c
 讀取狀態：     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=status&key=<CSV_TOKEN>
 ```
 
-- `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～5；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
+- `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
 - `action=report`：Kindle 更新腳本每次連網時呼叫（`bat` 為 0～100 整數），GAS 寫入
   `KINDLE_BATTERY` 與 `KINDLE_SYNCED_AT_MS`（伺服器時間），成功回傳純文字 `OK`。
 - `action=status`：回傳 JSON `{"ok":true,"battery":88,"syncedAtMs":1798...}`；尚未回報時兩者為 `null`。
 - 這四個網址（含 `key`）要視為秘密，只放在 GitHub Secrets 與 Kindle 的 `update.sh`。
 
-### 6. 網頁管理介面（v2.1）
+### 6. 網頁管理介面（v2.2）
 
-Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部固定「⟳ 立即更新看板」按鈕：
+Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是深色的 **⟳ 立即更新看板** 按鈕：
 
 - **待辦事項**：
+  - 上方固定顯示所選日期（今天／明天／自訂日期，或「每日例行」時帶入今天）的 **當日行程卡片**：
+    標題如「今日行程（週五）」＋該日期的每週行程項目（例：吉他課、數學家教）與必帶物品（唯讀提醒）。
+    切換日期膠囊或日期欄位時卡片會同步更新。
   - 快速新增：今天／明天／每日例行日期膠囊、科目下拉、備註、任務內容。
   - 每筆任務右側有 **✎ 編輯**（可修改日期／科目／任務內容／備註，呼叫 `updateTask`）與 **✕ 刪除**；
     勾選左側方框可快速切換完成狀態。
   - **☑ 批次選取**：進入選取模式後點選多筆任務，底部出現「完成／取消完成／刪除／結束」批次操作列（呼叫 `toggleTask` / `deleteTask`）。
-- **課表（今日事）**：以「週表格」一次顯示週一～週五 × 第 1～7 節，直接在同一張表格填寫每天科目與必帶物品
-  （欄位空白表示沒課，今天欄位會標示「・今天」），按 **儲存整週課表** 一次送出（呼叫 `updateScheduleWeek`）；
-  課表是每週重複的同一份。手機上表格可左右滑動。
+- **每週行程**（週一～週日、無節次）：七天各一格多行文字，**每行一項**當日行程（例如「鋼琴課」「晚上英文課」），
+  另有每天的「必帶物品」欄位；今天那列會標示「今天」。按 **儲存整週行程** 一次送出七天資料
+  （呼叫 `updateScheduleWeek`，weekday 1～7；仍寫入既有的 `Schedule` 分頁 `periods` 欄，每行一項以換行分隔）。
+  每週重複套用同一份；空白表示當天沒有行程。
 
 ---
 
@@ -210,7 +214,7 @@ curl -I "https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/<B
 ```bash
 pip install -r renderer/requirements.txt
 
-# 單元測試（標準庫 unittest，共 93 項）
+# 單元測試（標準庫 unittest，共 96 項）
 python -m unittest discover -s renderer/tests -p "test_*.py" -v
 
 # 抓天氣 JSON（可選；不給 WEATHER_JSON_PATH 時看板顯示「尚無天氣資料」）
@@ -253,12 +257,14 @@ python renderer/render_board.py
 - **黃金比例分割**：左欄 x 20–404（氣象 y 0–272、課表 y 272–712）、右欄 x 404–1024（待辦 y 0–712）、
   底部狀態列 y 712–758；主分隔虛線 x=404（y 20–712，2px、8 6）、左欄水平虛線 y=272（1.5px、5 5）。
   `LEFT_MARGIN=40` 時左欄相應內縮（split x=416、左欄內容 x 64–392）。
-- **氣象區**（v2.1 字型放大一級）：地區 18 Bold＋`[今日]`（白底黑框，<16:00）／`[明日]`（黑底白字，≥16:00）；
-  5 種向量圖示（晴／多雲／陰／雨／雷雨 96×85）；描述 24 Bold、高低溫 48 Bold（如 `16°–24°C`，過寬自動縮字）、
+- **氣象區**（字型放大一級）：地區 18 Bold＋`[今日]`（白底黑框，<21:00）／`[明日]`（黑底白字，≥21:00）；
+  5 種向量圖示（晴／多雲／陰／雨／雷雨 96×85）；描述 24 Bold、高低溫 48 Bold（如 `16°–25°C`，過寬自動縮字）、
   體感 18 Medium；最高降雨機率（水滴＋15 Medium 標籤＋28 Bold %）；204×40 膠囊（文字 20 Bold）：
   降雨機率 ≥40% 黑底「建議攜帶雨具」，否則白底黑框「注意保暖外套」（最低溫 <16°C）或「降雨機率低」。
-- **課表區**：標題 30 Bold（今日事／明日事／下週一事）＋星期徽章 56×28（文字 18 Bold，依標題實際寬度動態定位）；
-  1–7 節：28×28 數字徽章（20 Bold）＋科目 28 Medium，≤5 節行高 42、6–7 節行高 34（7 節結束於 y=572，不碰到 y=592 的必帶物品框）；
+- **行程區**（每週行程，週一～週日、無節次）：標題 30 Bold（今日行程／明日行程／下週一行程）＋星期徽章 56×28
+  （文字 18 Bold，支援週一～週日，依標題實際寬度動態定位）；行程每行一項以圓點項目符號顯示（28 Medium），
+  依項數自動調整字型與列高（1–4 項 28px/46、5 項 26px/42、6 項 24px/38、7 項 22px/34，超過 7 項顯示前 6 項＋`...尚有 N 項`）；
+  21:00 前顯示今日、21:00 起顯示明日（週日 21:00 後顯示「下週一行程」；週五／週六晚上分別顯示週六／週日行程）；
   必帶物品框 336×96：非空為 `#1A1A1A` 底＋「必帶物品提醒」18 `#CCC`＋白 26 Bold 最多 2 行；空為虛線框「無特別攜帶物品」24 Medium。
 - **待辦區**：日期 44 Bold＋`(五)` 30 Bold；右側 `已完成 X / Y` 18 Bold＋進度條 160×12；分隔線 3px y=104；
   「待辦事項」24 Bold＋「尚有 N 項未完成」16 Medium；列高固定（1–7 筆 76px、8 筆 66px、9 筆 59px，
