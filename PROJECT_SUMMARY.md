@@ -509,3 +509,57 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
    - 批次選取兩筆按「完成」→ 呼叫兩次 `toggleTask(id, true)`。
    - 已 `clasp push --force`、`clasp version`（版本 4）、`clasp update-deployment <原 id> -V 4`；抓取線上 Web App HTML 確認含新字串（待辦事項、課表（今日事）、批次選取、updateScheduleWeek、updateTask、儲存整週課表）。
 5. 同時確認 **v2 電量回報修正生效**：GAS status 端點已由 Kindle 實際回報更新為 `{"ok":true,"battery":99,"syncedAtMs":1798176555392}`（先前 88% 為測試值）。
+
+### 8.8 v2.2 每週行程（週一～週日、無節次）、21:00 切換、網頁每日行程卡片（2026-12-25 下午）
+
+使用者進一步說明：小朋友是自學生，沒有固定節次的課表，而是每週固定的每日行程（例如週一鋼琴課、週二吉他課、晚上英文課），
+因此改成「每週一到週日的固定行程、不需要節次」。經 AskUserQuestion 確認：
+
+- 名稱：**每週行程／待辦事項**；看板左欄標題改「今日行程／明日行程／下週一行程」；網頁分頁「待辦事項」與「每週行程」。
+- 待辦頁上方顯示所選日期的當天行程（唯讀提醒），下方才是待辦事項。
+- 每天多行文字（每行一項）＋保留必帶物品欄。
+- 切換時間：原 16:00，使用者在實作途中補充改為 **21:00 後切換為「明日」**（氣象與行程同步 21:00 切換）。
+
+**看板（`renderer/`）**
+
+- `select_schedule`：`<21:00` → `今日行程`＋今天 weekday；`>=21:00` → `明日行程`＋明天 weekday；週日 >=21:00 → `下週一行程`＋週一。
+  週六、週日都有行程（週五 21:00 後顯示週六、週六 21:00 後顯示週日）。`WEEKDAY_NAMES` 擴充 1..7（週一～週日）。
+- `weather.select_weather_panel`：`SWITCH_HOUR=21`，`<21:00` 今日預報、`>=21:00` 明日預報（與行程同步）。
+- 行程資料：`Schedule` 分頁沿用既有 `weekday, periods, items` 欄位；`periods` 現在存放**當日行程文字（每行一項）**，`items` 為必帶物品。
+  解析函式 `parse_schedule_csv` 接受 weekday 1..7；新增 `split_daily_plan()` 以換行切割、去空白行、壓縮行內空白。
+- 左下行程區（不再有節次數字徽章）：標題 30 Bold＋星期徽章（週一～週日）；每項為黑色圓點（cx=lx+8, r=4）＋文字 28 Medium（text_x=lx+24）。
+  依項數自動縮小字型與列高：1–4 項 28px/46、5 項 26px/42、6 項 24px/38、7 項 22px/34；
+  超過 7 項只顯示前 6 項＋第 7 列灰字 `...尚有 N 項`（N = 總數-6）。無行程顯示「無行程安排」。
+  必帶物品框維持不變（`#1A1A1A` 底、標籤 18、內容 26 Bold、最多 2 行、空為虛線框）。
+- `renderer/tests/fixtures/schedule_sample.csv` 改為 7 天、多行行程範例；單元測試更新為 **96 項全部通過**
+  （含 21:00 邊界、週五/週六/週日晚間切換、7 天解析、行程自適應字級/溢位/截斷/星期徽章等）。
+  視覺預覽：`dist/v22_preview.png`（2 項行程）、`dist/v22_many_preview.png`（10 項→6＋`...尚有 4 項`）。
+
+**GAS 後端（`gas/Code.gs`、`gas/Setup.gs`）**
+
+- `readSchedule_` 回傳 weekday 1..7；`codeSheetToCsv_` Schedule 保留 1..7；`updateSchedule` 與 `updateScheduleWeek` 接受 1..7；
+  `updateScheduleWeek` 缺少的列（例如第一次儲存的週六、週日）自動新增。
+- `Setup.gs` 新環境預設補齊 weekday 1..7、資料驗證 1..7；`periods` 欄自動換行註解更新為每日行程。
+- 已部署 GAS 版本 5（原 deploymentId、URL 不變）；抓取線上 HTML 確認包含「每週行程」、`day-plan`、`day-plan-input`、
+  「儲存整週行程」、`tab-sync`，且舊 `sync-bar` 已移除。
+
+**網頁介面（`gas/Index.html`）**
+
+- **底部分頁列**：`待辦事項`、`每週行程`、最右側深色 **⟳ 立即更新看板** 按鈕（原待辦頁的 sync-bar 卡片移除）；
+  按鈕文字顯示「更新中…／冷卻中 N 秒／立即更新看板」，冷卻狀態與上次更新時間改放 title tooltip。
+- **待辦事項頁**：新增 `#day-plan` 卡片（在新增表單下方、清單上方）：
+  標題依所選日期顯示「今日行程／明日行程／當日行程（週X）」＋日期，列出該 weekday 的行程項目與必帶物品（唯讀）；
+  切換今天／明天／每日例行膠囊或日期欄位、或儲存每週行程後都會更新。原本的編輯、批次選取、新增、完成、刪除全部保留。
+- **每週行程頁**：改為週一～週日七天的直向表單（無節次），每天兩個 textarea：「行程（每行一項）」與「必帶物品」；
+  今天那列有「今天」標籤；按「儲存整週行程」一次送出 7 天 rows（`periods` 以 `\n` 連接各行）呼叫 `updateScheduleWeek`。
+- **驗證**：`node --check` 通過（Index.html 內嵌 JS、Code.gs、Setup.gs）；DOM id 與 API 名稱一致；
+  headless Chrome + mock 後端截圖（`dist/ui_v22_tasks.png` 待辦頁含今日行程卡片＋右側更新按鈕、`dist/ui_v22_schedule.png` 七天行程頁）
+  與互動測試：儲存整週行程 → `updateScheduleWeek` 7 rows、週一 `periods="鋼琴課\n英文會話"`；切換明天 → 行程卡片變「明日行程（週六）12/26 (六) 家族活動、圖書館」；
+  按更新按鈕 → `triggerBoardRender` 1 次、按鈕變「冷卻中 30 秒」disabled。
+
+**上線驗證**
+
+- `main` 已推送 `1d8bcae`；workflow run `51745892593` 成功（21 秒）：render log `schedule=今日行程 | weather=今日 rain | sync=Sync: 12/25 14:31 battery=99%`，
+  `board-assets` 維持單一 amend commit；線上 PNG HTTP 200、43,121 bytes、758×1024 L。
+- 目前線上圖左欄顯示「今日行程 週五 / 無行程安排 / 無特別攜帶物品」（因為使用者尚未在網頁填每週行程；填好後儲存並按立即更新看板即可看到行程列表）。
+- 線上實際回報電量已更新為 99%（sync 14:31），確認 update.sh 的 `REPORT_URL` 修正與 GAS status 串接正常。
