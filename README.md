@@ -301,6 +301,9 @@ REPORT_URL="<WEB_APP_URL>?action=report&key=<CSV_TOKEN>"
 
 1. 開啟 KUAL → **Homework Board**：
    - **Start Homework Board**：背景啟動 `/mnt/us/dashboard/update.sh`，PID 寫入 `/tmp/board.pid`。
+     腳本啟動後會先等 4 秒（讓 KUAL 關閉並重繪完書庫），再用 `eips` 顯示快取的
+     `/mnt/us/dashboard/board_cur.png`，因此不必等 Wi-Fi 就有畫面；之後 Wi-Fi 連線下載到相同圖片時
+     不會重複全刷，內容有變才重繪。
    - **Stop Homework Board**：依 PID 終止腳本、清除喚醒鬧鐘並恢復螢幕保護程式。
 2. 除錯：`tail -f /mnt/us/dashboard/update.log`；目前畫面圖檔快取在 `/mnt/us/dashboard/board_cur.png`；
    每次下載原始檔保留在 `/mnt/us/dashboard/last_download.bin`。

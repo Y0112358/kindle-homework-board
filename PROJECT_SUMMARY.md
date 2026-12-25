@@ -457,3 +457,23 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - Kindle：D:\dashboard\update.sh 已換成 v2 腳本（需在 KUAL 重新 Start/Stop 讓舊程序結束並載入新腳本）；之後每小時週期會回報電量。
 - 可調參數：若要停用 Kindle 原生狀態列可把 GitHub Variable `BOARD_LEFT_MARGIN` 設 20；若支架方向相反把 `BOARD_ROTATE` 設 90；
   天氣地點用 `WEATHER_PLACE/LAT/LON`；實際 Kindle 若覺得左側留白 40px 太多，也可先改 `BOARD_LEFT_MARGIN=20` 測試。
+
+### 8.6 上線後問題修正：按 Start 後沒有畫面／電量未回報（2026-12-25 下午）
+
+上線後使用者在 Kindle 按 **Start Homework Board**：KUAL 退出但螢幕沒有出現看板。檢查 `D:\dashboard\update.log`、`last_download.bin`、`board_cur.png` 與線上 PNG 後確認：
+
+- **圖片與下載都正常**：線上 raw PNG 41403 bytes、758×1024 L；Kindle `last_download.bin` 與 `board_cur.png` 和線上檔 **byte-for-byte 相同**。
+  12:55:30 log 有 `更新畫面（內容變更）` 且 `eips -g` 成功，之後每輪都是 `看板內容未變更（md5 …），無需重繪`。
+- **原因 1（沒有畫面）**：KUAL 關閉時會把畫面重繪回書庫；之後再按 Start，因為下載的 PNG 與 `board_cur.png` md5 相同，
+  `process_download` 直接跳過 `eips` 重繪，所以看到的是書庫畫面而不是看板。舊版有 `eips` 疊印 Sync/Bat 至少會畫字，v2 移除疊印後問題才浮現。
+  → 新增 `draw_board_image()`（統一 `eips -c` + `eips -g` 並把 rc 與輸出寫入 log）；`main()` 啟動時先等 `STARTUP_DRAW_DELAY=4` 秒
+  （讓 KUAL 關閉重繪完成）再用 `eips` 顯示快取的 `board_cur.png`，成功後 `FORCE_FIRST_DRAW=0`（之後下載相同圖不再全刷）；
+  若沒有快取或啟動顯示失敗，`FORCE_FIRST_DRAW=1` 讓首次成功下載強制繪製。
+- **原因 2（電量未回報）**：log 顯示 `未設定 REPORT_URL（仍為預留值）`，但部署檔明明已替換成真實 URL。
+  原因是 `report_battery()` 用 `REPORT_URL_PLACEHOLDER="REPLACE_WEB_APP_URL?action=report&key=REPLACE_CSV_TOKEN"` 做字串比對，
+  而產生部署檔時的全域取代也把這個「預留值字面」一起換成真實 URL，導致 `REPORT_URL` 永遠等於 `REPORT_URL_PLACEHOLDER`。
+  → 改成 `case "$REPORT_URL" in ""|*REPLACE_*) … ;; esac`（只檢查是否含 `REPLACE_`），部署檔中不再有第二份會被打包換掉的 URL；
+  以假 curl／gasgauge 測試：真實 URL → log `已回報電量 76%…`、`REPLACE_*` → 略過。
+- 已重新產生 `kindle_deploy/update.sh`（19038 bytes、LF）並覆寫 `D:\dashboard\update.sh`（備份 `update.sh.bak_v2`）。
+  預期行為：拔掉 USB → KUAL Start → 約 4 秒後直接顯示快取看板（log `eips -g 顯示成功（啟動顯示快取）`）→ Wi-Fi 連線後
+  （若 PNG 未變）略過重繪、呼叫 report 端點（log `已回報電量 XX%`）→ 下次 workflow 的 footer 會顯示實際電量與新 Sync 時間。

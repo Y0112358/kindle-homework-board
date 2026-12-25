@@ -3,6 +3,7 @@
 # Kindle Paperwhite 1 (EY21, 韌體 5.6.1.1) 每日作業與課表看板更新腳本
 #
 # 單次週期：
+#   0. 啟動時（KUAL 關閉後）先以 eips 顯示快取的 board_cur.png，不必等 Wi-Fi 就有畫面
 #   1. 啟用 Wi-Fi 並等待連線（最多 60 秒，逾時保留現有畫面）
 #   2. 以靜態編譯的 curl 下載 board.png，並利用 HTTP Date 標頭校準時鐘
 #   3. 驗證 PNG 檔頭與大小 → 比對 md5（有變更或每 4 次定期全刷才 eips 刷圖）
@@ -43,6 +44,7 @@ GASGAUGE_BIN=""
 TZ_TW="CST-8"
 
 FORCE_REFRESH_EVERY=4   # 連續幾次內容未變仍強制全刷一次（除殘影）
+STARTUP_DRAW_DELAY=4    # 啟動後稍等 KUAL 關閉並重繪書庫畫面，再用 eips 顯示快取看板
 WIFI_WAIT_SEC=60        # 等待 Wi-Fi 取得 IP 的上限秒數（關閉後重新啟用無線約需 20～40 秒）
 WIFI_POLL_SEC=2         # 輪詢間隔秒數
 CURL_MAX_TIME=20        # curl --max-time 秒數
@@ -221,11 +223,12 @@ is_valid_png() {
 
 report_battery() {
     local bat url out rc
-    REPORT_URL_PLACEHOLDER="REPLACE_WEB_APP_URL?action=report&key=REPLACE_CSV_TOKEN"
-    if [ -z "$REPORT_URL" ] || [ "$REPORT_URL" = "$REPORT_URL_PLACEHOLDER" ]; then
-        log "未設定 REPORT_URL（仍為預留值），略過電量回報"
-        return 0
-    fi
+    case "$REPORT_URL" in
+        ""|*REPLACE_*)
+            log "未設定 REPORT_URL（仍為預留值），略過電量回報"
+            return 0
+            ;;
+    esac
     if [ ! -x "$CURL_BIN" ]; then
         log "找不到 curl，略過電量回報"
         return 0
@@ -255,6 +258,29 @@ report_battery() {
     else
         log "回報電量失敗（curl 結束碼 $rc）：${out}"
     fi
+}
+
+# ===== 顯示圖片（eips 全刷並記錄結果） ================================
+
+draw_board_image() {
+    local img tag clear_out clear_rc out rc
+    img="$1"
+    tag="$2"
+    clear_out=$(eips_cmd -c 2>&1)
+    clear_rc=$?
+    if [ "$clear_rc" -ne 0 ]; then
+        log "eips -c 失敗（rc=$clear_rc，$tag）：${clear_out:-無輸出}"
+    fi
+    sleep 1
+    out=$(eips_cmd -g "$img" 2>&1)
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        sleep 1
+        log "eips -g 顯示成功（$tag）：$img"
+    else
+        log "eips -g 顯示失敗（rc=$rc，$tag，EIPS_BIN=${EIPS_BIN:-未找到}）：${out:-無輸出}"
+    fi
+    return "$rc"
 }
 
 # ===== 下載、驗證、刷新 ===============================================
@@ -305,6 +331,9 @@ process_download() {
     if [ "$new_md5" != "$cur_md5" ]; then
         need_refresh=1
         reason="內容變更"
+    elif [ "${FORCE_FIRST_DRAW:-0}" = "1" ]; then
+        need_refresh=1
+        reason="首次下載強制繪製"
     elif [ "$checks_since_refresh" -ge "$FORCE_REFRESH_EVERY" ]; then
         need_refresh=1
         reason="每 ${FORCE_REFRESH_EVERY} 次定期全刷除殘影"
@@ -312,14 +341,12 @@ process_download() {
 
     if [ "$need_refresh" = "1" ]; then
         log "更新畫面（$reason）"
-        eips_cmd -c
-        sleep 1
-        if eips_cmd -g "$IMG_TMP"; then
-            sleep 1
+        if draw_board_image "$IMG_TMP" "下載更新"; then
             mv -f "$IMG_TMP" "$IMG_CUR"
             checks_since_refresh=0
+            FORCE_FIRST_DRAW=0
         else
-            log "eips -g 執行失敗（EIPS_BIN=${EIPS_BIN:-未找到}），保留舊圖"
+            log "保留舊圖，下一輪再試"
             rm -f "$IMG_TMP"
         fi
     else
@@ -419,6 +446,23 @@ main() {
     checks_since_refresh=0
     CHARGING_IDLE=0
     LAST_CHG_RAW=""
+    FORCE_FIRST_DRAW=1
+
+    # 從 KUAL 啟動時，KUAL 關閉後會把畫面重繪回書庫；稍等片刻再直接顯示快取看板，
+    # 讓使用者不必等 Wi-Fi 下載（之後下載到相同圖片就不必再全刷；不同則會更新）。
+    if [ -n "$EIPS_BIN" ] && [ -f "$IMG_CUR" ]; then
+        if is_valid_png "$IMG_CUR"; then
+            sleep "$STARTUP_DRAW_DELAY"
+            if draw_board_image "$IMG_CUR" "啟動顯示快取"; then
+                FORCE_FIRST_DRAW=0
+                checks_since_refresh=0
+            fi
+        else
+            log "快取看板 $IMG_CUR 未通過 PNG 驗證，改由下載後再繪製"
+        fi
+    else
+        log "沒有可用的快取看板（EIPS_BIN=${EIPS_BIN:-未找到}），改由下載後再繪製"
+    fi
 
     while :; do
         rotate_log
