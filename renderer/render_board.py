@@ -97,9 +97,22 @@ AGENDA_MAX_FONT = 36
 AGENDA_MIN_FONT = 18
 AGENDA_DONE_FILL = "#777777"
 AGENDA_UNDONE_FILL = "#000000"
-ITEMS_BOX_TOP, ITEMS_BOX_H = 592, 96
+# 行程清單間距與分隔線樣式（預設 loose-dashed：放寬間距＋細虛線，CLI --agenda-style 可切換）
+AGENDA_STYLES = {
+    "current": {"line_h_factor": 1.16, "gap_factor": 0.22, "dashed": False},
+    "loose": {"line_h_factor": 1.22, "gap_factor": 0.40, "dashed": False},
+    "loose-dashed": {"line_h_factor": 1.22, "gap_factor": 0.40, "dashed": True},
+}
+DEFAULT_AGENDA_STYLE = "loose-dashed"
+AGENDA_SEPARATOR_COLOR = "#AAAAAA"
+AGENDA_SEPARATOR_WIDTH = 1.2
+AGENDA_SEPARATOR_DASH = "4 4"
+ITEMS_BOX_BASE_TOP, ITEMS_BOX_H = 592, 77  # 高度為原本 96 的 80%（96×0.8=76.8→77）
+ITEMS_BOX_SHIFT_DOWN = 23  # 再往下移動 30% 框高（round(77×0.30)=23）
+ITEMS_BOX_TOP = ITEMS_BOX_BASE_TOP + ITEMS_BOX_SHIFT_DOWN  # 615，底部 692（footer 線 712）
 ITEMS_LABEL_FONT = 18
 ITEMS_FONT = 26
+ITEMS_FONT_TWO_LINES = 22
 ITEMS_EMPTY_FONT = 24
 MAX_PERIODS = 7
 
@@ -528,6 +541,16 @@ def select_schedule(today: date, now_time: Union[time, datetime]) -> tuple[int, 
 # ---------------------------------------------------------------------------
 
 
+def normalize_agenda_style(value: object = None) -> str:
+    """行程清單樣式：loose-dashed（預設：放寬＋細虛線）、loose（放寬間距）、current（舊間距）。"""
+    raw = str(value if value is not None else "").strip().lower()
+    if not raw:
+        return DEFAULT_AGENDA_STYLE
+    if raw not in AGENDA_STYLES:
+        raise ValueError(f"不支援的 agenda_style：{raw!r}（可用：{'、'.join(AGENDA_STYLES)}）")
+    return raw
+
+
 def normalize_left_margin(value: object = None) -> int:
     """正規化 LEFT_MARGIN（預設 40，可設 0~200 的整數）。"""
     if value is None or (isinstance(value, str) and not value.strip()):
@@ -900,12 +923,16 @@ class BoardRenderer:
         medium_font_path: Optional[str] = None,
         regular_font_path: Optional[str] = None,
         left_margin: Optional[int] = None,
+        agenda_style: Optional[str] = None,
     ) -> None:
         self.bold_path = resolve_font_path("bold", bold_font_path)
         self.regular_path = resolve_font_path("regular", regular_font_path)
         self.medium_path = resolve_font_path("medium", medium_font_path)
         self.font_files = list(dict.fromkeys([self.bold_path, self.medium_path, self.regular_path]))
 
+        self.agenda_style = normalize_agenda_style(
+            agenda_style if agenda_style is not None else os.environ.get("BOARD_AGENDA_STYLE")
+        )
         self.left_margin = normalize_left_margin(
             left_margin if left_margin is not None else os.environ.get("BOARD_LEFT_MARGIN")
         )
@@ -1200,6 +1227,10 @@ class BoardRenderer:
                 if parsed is not None:
                     normalized.append(parsed)
         items = normalized
+        style = AGENDA_STYLES[self.agenda_style]
+        line_factor = style["line_h_factor"]
+        gap_factor = style["gap_factor"]
+        dashed = bool(style["dashed"])
         base = {
             "has_items": bool(items),
             "text_x": text_x,
@@ -1210,6 +1241,10 @@ class BoardRenderer:
             "marker_stroke": 0,
             "marker_check_stroke": 0,
             "marker_check_path": "",
+            "dashed": dashed,
+            "separator_color": AGENDA_SEPARATOR_COLOR,
+            "separator_width": AGENDA_SEPARATOR_WIDTH,
+            "separator_dash": AGENDA_SEPARATOR_DASH,
             "done_fill": AGENDA_DONE_FILL,
             "undone_fill": AGENDA_UNDONE_FILL,
             "empty_text": "無行程安排",
@@ -1229,8 +1264,8 @@ class BoardRenderer:
 
         def plan_font(font_size: int):
             font = self._font("medium", font_size)
-            line_h = max(18, _round(font_size * 1.16))
-            gap = max(4, _round(font_size * 0.22))
+            line_h = max(18, _round(font_size * line_factor))
+            gap = max(4, _round(font_size * gap_factor))
             marker = _agenda_marker_metrics(font_size)
             tx = self.rx + marker["size"] + marker["gap"]
             max_w = max(60, self.rw - marker["size"] - marker["gap"] - 4)
@@ -1259,6 +1294,10 @@ class BoardRenderer:
             fill = "#555555" if is_overflow else (AGENDA_DONE_FILL if done else AGENDA_UNDONE_FILL)
             marker_color = "#777777" if done else "#000000"
             marker_y = 0 if is_overflow else y + max(0, _round((line_h - marker["size"]) / 2.0))
+            row_end_y = y + len(lines) * line_h
+            separator_y = None
+            if dashed and idx < len(row_lines) - 1:
+                separator_y = row_end_y + _round(gap / 2.0)
             rows.append(
                 {
                     "overflow": is_overflow,
@@ -1266,6 +1305,7 @@ class BoardRenderer:
                     "fill": fill,
                     "marker_y": marker_y,
                     "marker_color": marker_color,
+                    "separator_y": separator_y,
                     "lines": [
                         {
                             "text": line_text,
@@ -1276,7 +1316,7 @@ class BoardRenderer:
                     ],
                 }
             )
-            y += len(lines) * line_h + gap
+            y = row_end_y + gap
 
         base.update({
             "font": font_size,
@@ -1315,8 +1355,20 @@ class BoardRenderer:
         items_text = " ".join(day.items.split()) if day else ""
         has_items = bool(items_text)
         lines: list[str] = []
+        content_font = ITEMS_FONT
+        label_y = ITEMS_BOX_TOP + 21
+        line_ys: list[int] = []
         if has_items:
-            lines = wrap_text(items_text, self._font("bold", ITEMS_FONT), max(40, self.rw - 38), 2)
+            items_max_w = max(40, self.rw - 38)
+            lines = wrap_text(items_text, self._font("bold", ITEMS_FONT), items_max_w, 2)
+            if len(lines) <= 1:
+                line_ys = [ITEMS_BOX_TOP + 50][: len(lines)]
+            else:
+                # 盒高降為 80% 後兩行用較小字級與較緊行距，避免文字碰到框底
+                content_font = ITEMS_FONT_TWO_LINES
+                lines = wrap_text(items_text, self._font("bold", content_font), items_max_w, 2)
+                label_y = ITEMS_BOX_TOP + 20
+                line_ys = [ITEMS_BOX_TOP + 47, ITEMS_BOX_TOP + 69][: len(lines)]
 
         return {
             "title": title,                 # 今日行程／明日行程／下週一行程（顯示在右欄標題）
@@ -1334,12 +1386,12 @@ class BoardRenderer:
             "items_box": {
                 "has_items": has_items,
                 "label_font": ITEMS_LABEL_FONT,
-                "content_font": ITEMS_FONT,
+                "content_font": content_font,
                 "empty_font": ITEMS_EMPTY_FONT,
                 "lines": lines,
-                "line_ys": [650, 680][: len(lines)],
-                "label_y": 618,
-                "empty_y": 647,
+                "line_ys": line_ys,
+                "label_y": label_y,
+                "empty_y": ITEMS_BOX_TOP + _round(ITEMS_BOX_H / 2.0) + 7,
                 "box_x": self.rx,
                 "box_y": ITEMS_BOX_TOP,
                 "box_w": self.rw,
@@ -1572,10 +1624,13 @@ def render_board_image(
     medium_font_path: Optional[str] = None,
     regular_font_path: Optional[str] = None,
     left_margin: Optional[int] = None,
+    agenda_style: Optional[str] = None,
 ) -> Image.Image:
     """用已解析、已排序的任務清單與課表資料繪製橫式看板（1024x758, mode='L'）。"""
     now = normalize_now(now)
-    renderer = BoardRenderer(bold_font_path, medium_font_path, regular_font_path, left_margin)
+    renderer = BoardRenderer(
+        bold_font_path, medium_font_path, regular_font_path, left_margin, agenda_style=agenda_style
+    )
     return renderer.render(
         tasks,
         schedule_day,
@@ -1597,6 +1652,7 @@ def generate_board_image(
     medium_font_path: Optional[str] = None,
     regular_font_path: Optional[str] = None,
     left_margin: Optional[int] = None,
+    agenda_style: Optional[str] = None,
 ) -> Image.Image:
     """從兩份 CSV 文字產生橫式看板影像（1024x758, mode='L'）。"""
     now = normalize_now(now)
@@ -1617,6 +1673,7 @@ def generate_board_image(
         medium_font_path=medium_font_path,
         regular_font_path=regular_font_path,
         left_margin=left_margin,
+        agenda_style=agenda_style,
     )
 
 
@@ -1672,6 +1729,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--status-file", help="本機 Kindle 狀態 JSON 路徑（覆寫 KINDLE_STATUS_JSON_PATH）")
     parser.add_argument("--left-margin", type=int, help="覆寫 BOARD_LEFT_MARGIN（0~200，預設 40）")
     parser.add_argument("--rotate", help="覆寫 BOARD_ROTATE（90 或 270，預設 270）")
+    parser.add_argument(
+        "--agenda-style",
+        choices=tuple(AGENDA_STYLES.keys()),
+        help="行程清單樣式：loose-dashed（預設：放寬＋細虛線）、loose（放寬上下間距）、current（舊間距）",
+    )
     args = parser.parse_args(argv)
 
     tasks_source = (args.tasks_file or os.environ.get("TASKS_CSV_URL", "")).strip()
@@ -1687,6 +1749,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         rotate = normalize_rotate(args.rotate if args.rotate is not None else os.environ.get("BOARD_ROTATE", ""))
         left_margin = normalize_left_margin(
             args.left_margin if args.left_margin is not None else os.environ.get("BOARD_LEFT_MARGIN", "")
+        )
+        agenda_style = normalize_agenda_style(
+            args.agenda_style if args.agenda_style is not None else os.environ.get("BOARD_AGENDA_STYLE")
         )
     except ValueError as exc:
         print(f"錯誤：{exc}", file=sys.stderr)
@@ -1710,7 +1775,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     display_tasks = select_tasks(tasks, today)
     weekday, title = select_schedule(today, now.time())
 
-    renderer = BoardRenderer(left_margin=left_margin)
+    renderer = BoardRenderer(left_margin=left_margin, agenda_style=agenda_style)
     landscape = renderer.render(
         display_tasks,
         schedule.get(weekday),

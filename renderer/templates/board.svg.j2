@@ -181,6 +181,9 @@
     {% for line in row.lines %}
     <text x="{{ line.x }}" y="{{ line.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="{{ row.fill }}">{{ line.text }}</text>
     {% endfor %}
+    {% if s.agenda.dashed and row.separator_y %}
+    <line x1="{{ s.agenda.marker_x }}" y1="{{ row.separator_y }}" x2="{{ rr }}" y2="{{ row.separator_y }}" stroke="{{ s.agenda.separator_color }}" stroke-width="{{ s.agenda.separator_width }}" stroke-dasharray="{{ s.agenda.separator_dash }}" />
+    {% endif %}
     {% endfor %}
     {% else %}
     <text x="{{ rx }}" y="{{ s.agenda.empty_baseline }}" font-size="{{ s.agenda.empty_font }}" class="medium" fill="#777777">{{ s.agenda.empty_text }}</text>

@@ -119,8 +119,8 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _renderer(left_margin: int = rb.DEFAULT_LEFT_MARGIN) -> rb.BoardRenderer:
-    return rb.BoardRenderer(left_margin=left_margin)
+def _renderer(left_margin: int = rb.DEFAULT_LEFT_MARGIN, agenda_style=None) -> rb.BoardRenderer:
+    return rb.BoardRenderer(left_margin=left_margin, agenda_style=agenda_style)
 
 
 class DateParsingTests(unittest.TestCase):
@@ -512,11 +512,14 @@ class SchedulePanelTests(unittest.TestCase):
             [[line["text"] for line in row["lines"]] for row in agenda["rows"]],
             [["鋼琴課"], ["晚上英文課"]],
         )
-        line_h = max(18, rb._round(36 * 1.16))
-        gap = max(4, rb._round(36 * 0.22))
+        line_h = max(18, rb._round(36 * 1.22))  # 預設 loose-dashed
+        gap = max(4, rb._round(36 * 0.40))
         b0 = agenda["rows"][0]["lines"][0]["baseline"]
         b1 = agenda["rows"][1]["lines"][0]["baseline"]
         self.assertEqual(b1 - b0, line_h + gap)
+        self.assertTrue(agenda["dashed"])
+        self.assertIsNotNone(agenda["rows"][0]["separator_y"])
+        self.assertIsNone(agenda["rows"][1]["separator_y"])
         self.assertEqual(ctx["badge_text"], "週一")
         # 右欄起點 rx=434（margin 20）：每項前有小方框，文字接在方框右側
         self.assertEqual(agenda["marker_x"], 434)
@@ -715,10 +718,14 @@ class SchedulePanelTests(unittest.TestCase):
         box = filled["items_box"]
         self.assertTrue(box["has_items"])
         self.assertEqual(box["lines"], ["運動服、水壺、直笛"])
-        self.assertEqual(box["line_ys"], [650])
-        self.assertEqual(box["label_y"], 618)
-        # 必帶物品框移到右欄下方（margin 20：rx=434、rw=560）
-        self.assertEqual((box["box_x"], box["box_y"], box["box_w"], box["box_h"]), (434, 592, 560, 96))
+        self.assertEqual(box["line_ys"], [665])
+        self.assertEqual(box["label_y"], 636)
+        self.assertEqual(box["empty_y"], 661)
+        # 必帶物品框：高度 96→77（80%），並再往下移動 30% 框高（≈23px，y 592→615）
+        self.assertEqual((box["box_x"], box["box_y"], box["box_w"], box["box_h"]), (434, 615, 560, 77))
+        self.assertEqual(rb.ITEMS_BOX_H, 77)
+        self.assertEqual(rb.ITEMS_BOX_SHIFT_DOWN, 23)
+        self.assertLessEqual(rb.ITEMS_BOX_TOP + rb.ITEMS_BOX_H, rb.FOOTER_TOP - 20)
 
         empty = self.renderer._build_schedule_context(rb.ScheduleDay(1, "鋼琴課", ""), "今日行程", 1)
         self.assertFalse(empty["items_box"]["has_items"])
@@ -739,11 +746,17 @@ class SchedulePanelTests(unittest.TestCase):
         box = ctx["items_box"]
         self.assertTrue(box["has_items"])
         self.assertEqual(len(box["lines"]), 2)
-        self.assertEqual(box["line_ys"], [650, 680])
-        font = self.renderer._font("bold", rb.ITEMS_FONT)
+        self.assertEqual(box["content_font"], rb.ITEMS_FONT_TWO_LINES)
+        self.assertEqual(box["line_ys"], [662, 684])
+        font = self.renderer._font("bold", box["content_font"])
         for line in box["lines"]:
-            self.assertLessEqual(font.getlength(line), self.renderer.rw - 36 + 0.01)
-        self.assertTrue(box["lines"][-1].endswith("…"))
+            self.assertLessEqual(font.getlength(line), self.renderer.rw - 38 + 0.01)
+        # 超過兩行容量時最後一行加省略號
+        very_long = self.renderer._build_schedule_context(
+            rb.ScheduleDay(1, "鋼琴課", long_items * 2), "今日行程", 1
+        )["items_box"]
+        self.assertEqual(len(very_long["lines"]), 2)
+        self.assertTrue(very_long["lines"][-1].endswith("…"))
 
     def test_schedule_fonts_enlarged_one_level(self):
         ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, "鋼琴課", "運動服"), "今日行程", 1)
@@ -759,6 +772,55 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertFalse(ctx["items_box"]["has_items"])
         svg = self.renderer.build_svg([], None, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
         self.assertIn("無行程安排", svg)
+
+    def test_agenda_style_loose_and_dashed_options(self):
+        self.assertEqual(rb.normalize_agenda_style(None), "loose-dashed")
+        self.assertEqual(rb.normalize_agenda_style("loose"), "loose")
+        self.assertEqual(rb.normalize_agenda_style("LOOSE-DASHED"), "loose-dashed")
+        self.assertEqual(rb.normalize_agenda_style("current"), "current")
+        with self.assertRaises(ValueError):
+            rb.normalize_agenda_style("unknown")
+
+        plan = "09:00 liberead\n09:00 鋼琴課\n09:00 yay"
+        day = rb.ScheduleDay(1, plan, "")
+        base = _renderer(20, "current")._build_schedule_context(day, "今日行程", 1)["agenda"]
+        loose = _renderer(20, "loose")._build_schedule_context(day, "今日行程", 1)["agenda"]
+        dashed_r = _renderer(20, "loose-dashed")
+        dashed = dashed_r._build_schedule_context(day, "今日行程", 1)["agenda"]
+        self.assertEqual(base["font"], 36)
+        self.assertEqual(loose["font"], 36)
+        self.assertEqual(dashed["font"], 36)
+        self.assertFalse(base["dashed"])
+        self.assertFalse(loose["dashed"])
+        self.assertTrue(dashed["dashed"])
+        base_step = base["rows"][1]["lines"][0]["baseline"] - base["rows"][0]["lines"][0]["baseline"]
+        loose_step = loose["rows"][1]["lines"][0]["baseline"] - loose["rows"][0]["lines"][0]["baseline"]
+        self.assertGreater(loose_step, base_step)  # 放寬上下間距
+        self.assertEqual(
+            [r["lines"][0]["baseline"] for r in loose["rows"]],
+            [r["lines"][0]["baseline"] for r in dashed["rows"]],
+        )
+        self.assertTrue(all(r["separator_y"] is None for r in base["rows"]))
+        self.assertTrue(all(r["separator_y"] is None for r in loose["rows"]))
+        self.assertIsNotNone(dashed["rows"][0]["separator_y"])
+        self.assertIsNotNone(dashed["rows"][1]["separator_y"])
+        self.assertIsNone(dashed["rows"][2]["separator_y"])  # 最後一項下方不畫線
+        self.assertLess(
+            dashed["rows"][0]["lines"][0]["baseline"],
+            dashed["rows"][0]["separator_y"],
+        )
+        self.assertLess(
+            dashed["rows"][0]["separator_y"],
+            dashed["rows"][1]["lines"][0]["baseline"],
+        )
+        svg_loose = _renderer(20, "loose").build_svg(
+            [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
+        )
+        svg_dashed = dashed_r.build_svg(
+            [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
+        )
+        self.assertNotIn(rb.AGENDA_SEPARATOR_COLOR, svg_loose)
+        self.assertEqual(svg_dashed.count('stroke="#AAAAAA" stroke-width="1.2" stroke-dasharray="4 4"'), 2)
 
 
 class TaskPlanTests(unittest.TestCase):

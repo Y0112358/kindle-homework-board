@@ -668,3 +668,22 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 
 **部署／文件**
 - 僅渲染器與模板變更（GAS 無變更）；更新 README 版面說明並 commit／push，重新 dispatch workflow 產圖。
+
+### 8.12 v2.4.3 行程間距採版本 2（放寬＋細虛線）、必帶物品框下移 30% 框高（2026-12-25 深夜）
+
+使用者回饋「每日行程項目看起來有點擁擠」，要求提供版本比較後選定 **版本 2**，並將必帶物品框再往下移動框高的 30%。
+
+**候選版本（CLI `--agenda-style`）**
+- `renderer/render_board.py` 新增 `AGENDA_STYLES` 與 `normalize_agenda_style()`、`BOARD_AGENDA_STYLE`／`--agenda-style`：
+  - `current`：原本行高係數 1.16、項目間距 0.22、無虛線。
+  - `loose`：行高係數 1.22、間距 0.40、無虛線。
+  - `loose-dashed`（**現為預設**）：同 `loose`，每個行程項目之間畫細虛線 `#AAAAAA`、1.2px、`4 4`（虛線 y 落在項目間距中央；最後一項／溢位列下方不畫線）。
+- 以真實 DayPilot 資料產出三種版本週一（7 項）與週六（5 項）預覽供比較：`dist/agenda_versions/mon_*_preview.png`、`sat_*_preview.png`；使用者選定版本 2。
+- 測試：`test_agenda_style_loose_and_dashed_options` 驗證預設 `loose-dashed`、放寬後基線間距變大、虛線位置在項目之間且最後一項無線、SVG 虛線屬性數量；`normalize_agenda_style()` 預設回傳 `loose-dashed`。
+
+**必帶物品框縮高與下移**
+- 高度由 96px 降為 **77px**（80%，96×0.8=76.8→77）。
+- 位置由 y=592 再下移 `ITEMS_BOX_SHIFT_DOWN = 23`（round(77×30%)=23）→ **y=615–692**，距 footer 線（712）20px。
+- 內部文字位置：單行 `label_y=636`、`line_y=665`、空框 `empty_y=661`；兩行時改用 `ITEMS_FONT_TWO_LINES=22`、`label_y=635`、`line_ys=[662,684]` 以確保不碰框底（`ITEMS_BOX_H`、`ITEMS_BOX_SHIFT_DOWN` 測試已更新）。
+- 最終預覽：`dist/agenda_versions/final_mon_preview.png`（週一 7 項、放寬＋虛線、全部已完成灰階）、`final_sat_preview.png`（週六 5 項）、`final_long_items_preview.png`（長必帶物品兩行縮字檢查）。
+- 測試 **100 項 Python 全部通過**；更新 README 版面說明，commit／push 並重新 dispatch workflow 更新線上 `board.png`（GAS 無變更）。
