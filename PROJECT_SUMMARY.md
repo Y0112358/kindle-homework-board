@@ -325,3 +325,135 @@ curl -sI "https://raw.githubusercontent.com/Y0112358/kindle-homework-board/board
 - **部署憑證/秘密**：GAS 只用 ScriptProperties；`update.sh` 放 repo 的版本永遠是 placeholder，實際 token 只在部署副本（`kindle_deploy/update.sh`）與 Kindle 上；public repo 不要出現任何 token/PIN。
 - **GitHub Actions 防膨脹**：部署分支用孤兒分支、內容相同時以 SHA-256 跳過 commit、auth 用 `base64(x-access-token:token)` 放 `http.extraheader`（避免 token 出現在 remote URL log）。
 - **CI 字型**：repo 內放字型 OTF（約 11MB）可讓 CI 不依賴下載；workflow 仍保留「缺檔才下載」的 fallback。
+
+---
+
+## 8. v2 橫式黃金比例版面（2026-12-25）
+
+依 `SPEC_Layout_kindle.md` 與 `board_template.svg` 改版：設計畫布 **1024×758**（橫式），
+輸出時旋轉為 **758×1024** 給 KPW1 `eips -g`。**§1–§7 為 v1 直式版面的歷史紀錄**；
+目前正式線上版本已改為本節的 v2（GAS 部署版本 3、main commit `1d85139`）。
+
+### 8.1 已定案的設計決策（使用者確認）
+
+1. **底部狀態列（Sync／電量）＝方案 A：純雲端渲染**。FBInk CLI 沒有通用的文字旋轉參數（`FORCE_ROTA` 只支援 Kobo/sunxi），
+   因此不做終端疊印；電量採「更新當下的電量」即可（非即時）：
+   Kindle 每次連網更新時把 `gasgauge-info -s` 的電量回報 GAS，GAS 以伺服器時間記錄；
+   下次 workflow 產圖前讀取 status 並把 Sync 時間與電量畫進 footer。
+2. **氣象＝Open-Meteo**（免 API key）：`renderer/weather.py` 抓 daily forecast（`timezone=Asia/Taipei`, 3 天），
+   WMO code → 5 種圖示類別（clear/partly/overcast/rain/thunder）＋中文描述；抓取失敗仍輸出 `available:false`，看板顯示「尚無天氣資料」。
+3. **旋轉與 LEFT_MARGIN**：`BOARD_ROTATE=270`（預設，順時針 90°：設計畫布左緣 → 直式影像頂端，對應 Kindle 原生狀態列）、
+   `BOARD_LEFT_MARGIN=40`（狀態列仍啟用；停用後可設 20＝規格書預設），左側預留區改純白（不畫模板灰色輔助條）。
+   兩者皆可用環境變數／CLI 參數覆寫。
+4. **待辦 >7 筆＝動態縮小字型與行高**（不是 6 筆＋溢位）：1–7 筆列高 76／字 26；
+   8 筆列高 66／字 23；9 筆列高 59／字 20；>9 筆列高 57（k=0.75）／字 20，顯示 8 筆＋第 9 列 `...尚有 N 項未顯示`。
+   核取方塊、科目膠囊、備註、分隔線同步依 k 縮放；7×57＝399 以內，不超出待辦區 y 168–700。
+
+### 8.2 新架構與檔案
+
+```text
+Google Sheets → GAS CSV 端點 ─┐
+GAS status 端點（電量/時間） ─┼─▶ GitHub Actions
+Open-Meteo API → weather.json ┘      │ renderer/render_board.py
+                                      ├─ Jinja2 templates/board.svg.j2 → SVG 1024×758
+                                      ├─ resvg_py.svg_to_bytes（載入 Regular/Medium/Bold OTF，skip_system_fonts=True）
+                                      ├─ Pillow convert("L")（1024×758 預覽，選配 PREVIEW_PATH）
+                                      ├─ transpose ROTATE_270/ROTATE_90 → 758×1024
+                                      └─ save optimize=True → board.png
+                                             │ 有變才 git commit --amend + force-push
+                                             ▼
+                                      board-assets 分支（固定 1 個 commit）
+                                             │
+Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=report&bat=XX）→ 休眠
+```
+
+- `renderer/templates/board.svg.j2`：完整橫式模板（沿用 `board_template.svg` 的座標／色票／CSS 類別 `.font-sans/.bold/.medium/.regular`）。
+  向量天氣圖示 5 種（晴＝圓＋8 射線；多雲＝太陽＋白底雲；陰＝前後兩朵雲；雨＝模板雨雲；雷雨＝雲＋閃電；
+  路徑座標皆在 96×85 內）。文字內容全部由 Python 計算後傳入；`autoescape=True` 防止任務文字中的 `<>&"` 破壞 SVG。
+- `renderer/weather.py`：`classify_wmo`、`parse_open_meteo`、`build_open_meteo_url`、`fetch_open_meteo`（永不丟例外）、
+  `select_weather_panel`（`now.hour < 16` → 今日，`>=16` → 明日，回傳 `label_night`）、`weather_advice`
+  （pop ≥ 40 → 建議攜帶雨具 emphasis；否則 tmin < 16 → 注意保暖外套；否則降雨機率低）、`load_weather_file`、CLI。
+  環境變數 `WEATHER_PLACE`／`WEATHER_LAT`／`WEATHER_LON`（空字串會用預設值）。
+- `renderer/render_board.py`（重寫為 SVG 管線，保留資料層：日期/CSV 解析、`select_tasks`、`select_schedule`、`wrap_text`、`truncate_to_width`、`_fit_with_ellipsis`）：
+  - 新增 `compute_geometry(left_margin)`：`split_x = M + round((1024-M)*0.382)`；`lx=M+24, lr=split_x-24, rx=split_x+30, rr=994`。
+    M=20 → split 404、l=44..380(336)、r=434..994(560)（與 SPEC 範本完全一致）；M=40 → split 416、l=64..392(328)、r=446..994(548)。
+  - `BoardRenderer`：建構子 `(bold_font_path, medium_font_path, regular_font_path, left_margin)`；
+    `build_metrics(row_h)` 產生 `TaskMetrics`（等比縮放）；`plan_tasks(tasks)` 產生 `TaskPlan(layouts, hidden_count, metrics, overflow_y, overflow_text)`；
+    `_build_weather_context`、`_build_schedule_context`、`_build_tasks_context`、`_build_footer_context`；`build_svg` → `render`（1024×758 L）。
+  - 輸出 API：`render_board_image(...)`／`generate_board_image(...)` 回傳 1024×758 橫式 L 影像；
+    `rotate_for_kindle(img, rotate=270)` 回傳 758×1024 L；`save_png` 只存 L、optimize=True。
+  - CLI：`--now --output --preview --tasks-file --schedule-file --weather-file --status-file --left-margin --rotate`；
+    環境變數 `TASKS_CSV_URL SCHEDULE_CSV_URL OUTPUT_PATH PREVIEW_PATH WEATHER_JSON_PATH KINDLE_STATUS_JSON_PATH BOARD_ROTATE BOARD_LEFT_MARGIN FONT_*_PATH`。
+  - 狀態 JSON 解析 `parse_kindle_status`：`battery` 或 `bat`（0–100 整數，字串可）、`syncedAtMs` 或 `synced_at_ms`
+    （>1e11 視為毫秒，否則秒）；轉 Asia/Taipei 成 `Sync: MM/DD HH:MM`；電量條內寬最大 28px，`fill_w = round(28*bat/100)`；
+    缺失顯示 `Sync: --/-- --:--`、`--%`。footer 文字左側為 `Open-Meteo · Google Sheets`（未使用 CWA 資料，故不列 CWA）。
+  - 版面細節：天氣 `[今日]` 白底黑框／`[明日]` 黑底白字；高低溫文字若過寬自動縮字（44→最小 28）；膠囊 x=`lr-204`（M=20 → 176）；
+    課表徽章 x 依標題實際量測寬度 `lx + width + 12`（「下週一課表」5 字不與 4 字重疊）；7 節行高 34、結束 y=572（距必帶框 20px）；
+    必帶框有空／無兩種狀態；待辦列：一般（空心框＋淺灰膠囊＋Bold 26）、逾期（黑底白字「逾期」膠囊＋`[科目]` 前綴）、
+    已完成（`#555` 打勾＋灰字＋刪除線）。進度條寬 160，填充寬 `round(160*done/total)`。
+  - 依賴：`requirements.txt` 新增 `Jinja2>=3.1`、`resvg-py==0.6.0`；新增 `renderer/fonts/NotoSansTC-Medium.otf`（5,695,744 bytes）。
+- `gas/Code.gs`：`doGet` 新增
+  - `action=report&key=<CSV_TOKEN>&bat=<0-100>` → `codeHandleBatteryReport_`：驗 key、整數 0–100、寫 ScriptProperties
+    `KINDLE_BATTERY`、`KINDLE_SYNCED_AT_MS = Date.now()`，回傳 `OK`（錯誤：`Unauthorized` / `Bad battery`）。
+  - `action=status&key=<CSV_TOKEN>` → `codeServeStatus_`：回 JSON `{ok:true,battery,syncedAtMs}`（未回報為 null）；key 錯回 `{ok:false,error:'Unauthorized'}`。
+  - 已 `clasp push --force`、`clasp version`（版本 3）、`clasp update-deployment <原 deploymentId> -V 3`（URL 不變）。
+    實測：初始 status `{"ok":true,"battery":null,"syncedAtMs":null}`；`bat=abc` → `Bad battery`；wrong key → `Unauthorized`；
+    `bat=88` → `OK`；之後 status → `{"ok":true,"battery":88,"syncedAtMs":1798174084462}`（這是測試回報值，Kindle 下次連網會以實際電量覆蓋）。
+- `.github/workflows/kindle-board.yml`：
+  - 新增 Medium 字型下載 fallback；`Fetch weather (Open-Meteo)`（vars `WEATHER_PLACE/LAT/LON`）；
+    `Fetch Kindle status`（由 `TASKS_CSV_URL` 用 Python urlsplit/parse_qs 換成 `action=status`；curl 失敗或 JSON 無 ok → 寫 `{}`）；
+  - Render 步驟加 `FONT_MEDIUM_PATH`、`WEATHER_JSON_PATH`、`KINDLE_STATUS_JSON_PATH`、`PREVIEW_PATH=/tmp/board_preview.png`、
+    `BOARD_ROTATE`（預設 270）、`BOARD_LEFT_MARGIN`（預設 40）；
+  - 發佈步驟：分支存在且 SHA-256 相同 → 跳過；不同 → `git commit --amend --no-edit` + `git push --force`（維持孤兒分支僅 1 個 commit）；
+    分支不存在則建立孤兒分支。
+  - 實測 run `51727358098`（workflow_dispatch，2026-12-25 12:50 台北）：21 秒成功；log：
+    `[weather] available=True place=新北市新莊區 days=3`、`Kindle status: battery=88 syncedAtMs=...`、
+    `[render_board] /tmp/board.png | 758x1024 mode=L | rotate=270 left_margin=40 | schedule=今日課表 | weather=今日 rain | sync=Sync: 12/25 12:48 battery=88%`、
+    `已更新（amend 單一 commit + force-push）`。線上 raw PNG HTTP 200、image/png、41,403 bytes、758×1024 mode L、無透明；
+    `board-assets` 分支 commit 數 = 1。
+- `kindle/update.sh`：移除全部 `eips` 疊印（`overlay_status`、`OVERLAY_STATE_FILE`、狀態變更重刷邏輯），新增 `report_battery()`：
+  在 Wi-Fi 連線期間（`process_download` 之後、`wifi_off` 之前）以 `gasgauge-info -s` 取得電量，
+  `curl -sSL --max-time 20 --cacert ... "${REPORT_URL}&bat=${bat}"`；尚未替換 `REPLACE_*` 或取不到電量時只寫 log 不中斷。
+  `REPORT_URL="REPLACE_WEB_APP_URL?action=report&key=REPLACE_CSV_TOKEN"`（repo 內永遠是 placeholder）。
+  已重新產生 `kindle_jailbreak_work/kindle_deploy/update.sh`（填入實際 BOARD_URL 與 REPORT_URL）並在 Kindle 接上 USB（D:）時
+  寫入 `D:\dashboard\update.sh`（舊版備份為 `update.sh.bak_v1`）。**Kindle 上舊迴圈程序仍在跑舊腳本，需在 KUAL 重新按一次
+  Start Homework Board（start.sh 會先殺舊程序）才會開始回報電量。**
+
+### 8.3 驗證與測試
+
+- 單元測試：`renderer/tests/test_render_board.py`（重寫）＋新增 `renderer/tests/test_weather.py`，共 **89 項全部通過**（本機約 2.5 秒）。
+  覆蓋：日期/任務/課表挑選、幾何（M=20/40）、LEFT_MARGIN/ROTATE 正規化、斷行/省略號（含非加性字型回歸）、
+  氣象今日/明日切換與 3 種建議、缺天氣佔位、課表 5/7 節行高與不重疊必帶框、標題徽章動態位置、必帶框空/滿/2 行截斷、
+  待辦 1/5/7/8/9/10/25 筆的列高/字型/溢位、邊界不重疊、長標題/備註/科目截斷、逾期/完成/一般列格式、
+  進度條與統計、footer 狀態解析與 SVG 內容、橫式/直式輸出尺寸模式、旋轉方向像素對應、LEFT_MARGIN 白邊與可調、
+  16:00 切換只影響左欄、週五 16:05 與週日同為下週一課表、狀態只影響 footer、同輸入決定性、CLI 參數/env/錯誤、weather 解析與 mock 抓取。
+- 視覺檢查（`dist/*_preview.png`）：5 種天氣圖示、今日/明日徽章、三種建議膠囊、5/7 節課表、必帶框空/滿、7 節不重疊、
+  5 筆含逾期/完成列、8 筆（列高 66）、9 筆（列高 59）、11 筆（8＋溢位列）、25 筆、M=20 與 M=40 皆正常；
+  線上實際 PNG 已確認（使用者目前 6 筆皆逾期、今日預報「毛毛雨 13°–20°C、降雨 96%」、footer Sync 12/25 12:48 88%）。
+
+### 8.4 v2 遇到的問題與解法
+
+1. **Jinja 模板變數靜默空白**：`{{ m.cb_size }}` 等欄位名稱與 Python `TaskMetrics` 欄位（`checkbox_size`、`capsule_x`…）不一致，
+   Jinja 未定義變數預設輸出空字串 → SVG `width=""` 導致待辦核取方塊、科目膠囊全部消失（文字仍在，所以只看圖會以為是繪圖 bug）。
+   → 對齊模板與 dataclass 欄位名稱；測試加入 SVG 內容斷言；除錯時把 SVG 寫到 `dist/debug.svg` 檢查。
+2. **Jinja `s.items` 與 Python dict 的 `.items` 方法衝突**：`_build_schedule_context` 的 `items` key 在模板用 `s.items.has_items`
+   被解析成 `dict.items` 方法（不是 key）→ 必帶物品永遠走「無特別攜帶物品」分支，但 Python context 完全正確。
+   → key 改名為 `items_box`（模板同步改 `s.items_box`）。**教訓：傳給 Jinja 的 dict 不要用 `items`/`keys`/`values`/`get` 當 key。**
+3. **resvg-py 0.6.0 整合**：`svg_to_bytes(svg_string=..., font_files=[...], skip_system_fonts=True, background="#ffffff")` 回 PNG bytes；
+   三個 OTF（Regular/Medium/Bold）一起載入後，模板 CSS `.bold/.medium/.regular`（font-weight 700/500/400）可正確選到對應字型；
+   先確認回傳的 PNG 是 1024×758 再 `convert("L")`。
+4. **沒有通用文字旋轉**：一度考慮 KPW1 裝 FBInk 疊印 footer，但 FBInk CLI 的 `FORCE_ROTA` 只支援 Kobo/sunxi，Kindle 無效 →
+   才定案方案 A（雲端把 Sync/電量畫進圖片）。代價是每次電量/時間變動 PNG 就變 → 發佈改成 amend 單一 commit + force-push。
+5. **GAS 回傳 redirect**：GAS Web App 回應是 302 轉到 `script.googleusercontent.com`，Kindle 的 `curl` 回報電量要用 `-L`（`-sSL`）；
+   `json` 狀態讀取用 `curl -fsSL`。`REPORT_URL` 含 CSV_TOKEN，log 絕不印 URL，只印回應文字與電量。
+6. **Windows 時間／路徑**：工作目錄曾在 `gas/` 等子目錄，Python 用相對路徑 `README.md` 會找不到 → 腳本改用絕對路徑；
+   部署副本與 repo 版 `update.sh` 分開，repo 版保持 `REPLACE_*` placeholder，掃描 staged diff 確認未含任何真實 token（GAS `WEB_APP_URL`、`CSV_TOKEN`、`BOARD_PATH_TOKEN` 等）。
+7. **`KINDLE_STATUS_JSON_PATH` 尚未有真實回報**：目前 GAS 的 88%／12:48 是端點測試時人工回報的；Kindle 換上新 `update.sh` 並重啟 KUAL 迴圈後第一次連網更新就會覆蓋為實際值。
+
+### 8.5 目前狀態與下一步
+
+- GitHub `main`：`1d85139`（v2 版面、workflow、GAS 端點、update.sh、測試、文件）；`board-assets`：單一 amend commit，線上 PNG 已是 v2。
+- GAS：部署版本 3（同一 deploymentId，URL 不變）；report/status 端點已實測。
+- Kindle：D:\dashboard\update.sh 已換成 v2 腳本（需在 KUAL 重新 Start/Stop 讓舊程序結束並載入新腳本）；之後每小時週期會回報電量。
+- 可調參數：若要停用 Kindle 原生狀態列可把 GitHub Variable `BOARD_LEFT_MARGIN` 設 20；若支架方向相反把 `BOARD_ROTATE` 設 90；
+  天氣地點用 `WEATHER_PLACE/LAT/LON`；實際 Kindle 若覺得左側留白 40px 太多，也可先改 `BOARD_LEFT_MARGIN=20` 測試。
