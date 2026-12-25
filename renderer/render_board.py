@@ -65,33 +65,51 @@ FOOTER_TOP = 712
 
 # ---- 底部狀態列 ----
 FOOTER_SOURCE_TEXT = "Open-Meteo · Google Sheets"
+FOOTER_SOURCE_FONT = 15
+FOOTER_SYNC_FONT = 18
 FOOTER_SYNC_RIGHT_OFFSET = 134  # Sync 文字右緣 = rr - 134 (860)
 FOOTER_BATTERY_OFFSET = 106  # 電池圖示左緣 = rr - 106 (888)
 BATTERY_INNER_MAX_W = 28
 
-# ---- 氣象區 ----
-WEATHER_PLACE_FONT = 16
-WEATHER_DESC_FONT = 20
-WEATHER_TEMP_FONT = 44
-WEATHER_TEMP_MIN_FONT = 28
-WEATHER_FEELS_FONT = 16
-WEATHER_POP_FONT = 24
-WEATHER_ADVICE_FONT = 18
+# ---- 氣象區（2026-12-25 放大一級 +2~4px） ----
+WEATHER_PLACE_FONT = 18
+WEATHER_BADGE_FONT = 16
+WEATHER_DESC_FONT = 24
+WEATHER_TEMP_FONT = 48
+WEATHER_TEMP_MIN_FONT = 30
+WEATHER_FEELS_FONT = 18
+WEATHER_POP_LABEL_FONT = 15
+WEATHER_POP_FONT = 28
+WEATHER_ADVICE_FONT = 20
 WEATHER_PILL_W, WEATHER_PILL_H = 204, 40
 
-# ---- 課表區 ----
-SCHED_TITLE_FONT = 26
-SCHED_BADGE_FONT = 16
-SCHED_PERIOD_FONT = 24
-SCHED_NUM_FONT = 18
+# ---- 課表區（2026-12-25 放大一級 +2~4px） ----
+SCHED_TITLE_FONT = 30
+SCHED_BADGE_FONT = 18
+SCHED_PERIOD_FONT = 28
+SCHED_NUM_FONT = 20
 SCHED_PERIOD_TOP = 340
 SCHED_PERIOD_ROW_H_WIDE = 42
 SCHED_PERIOD_ROW_H_COMPACT = 34
 ITEMS_BOX_TOP, ITEMS_BOX_H = 592, 96
-ITEMS_LABEL_FONT = 16
-ITEMS_FONT = 22
-ITEMS_EMPTY_FONT = 20
+ITEMS_LABEL_FONT = 18
+ITEMS_FONT = 26
+ITEMS_EMPTY_FONT = 24
 MAX_PERIODS = 7
+
+# ---- 底部圖例（列於 Sync 前方） ----
+LEGEND_FONT = 15
+LEGEND_SYMBOL_SIZE = 13
+LEGEND_SYMBOL_GAP = 5
+LEGEND_ITEM_GAP = 14
+LEGEND_SYNC_GAP = 24
+LEGEND_BASELINE = 741
+LEGEND_SYMBOL_TOP = 730
+HEART_PATH = (
+    "M14,25 C14,25 2,17 2,9 C2,5.2 5,2.5 8.7,2.5 "
+    "C11,2.5 13,3.8 14,5.6 C15,3.8 17,2.5 19.3,2.5 "
+    "C23,2.5 26,5.2 26,9 C26,17 14,25 14,25 Z"
+)
 
 # ---- 待辦區 ----
 TASKS_TOP = 168
@@ -224,6 +242,9 @@ class TaskMetrics:
     note_gap: int
     cy: int
     sep_y: int
+    routine_transform: str
+    routine_scale: float
+    routine_stroke_width: float
 
 
 @dataclass(frozen=True)
@@ -231,7 +252,7 @@ class TaskLayout:
     task: DisplayTask
     text: str  # 實際繪製的單行任務文字（逾期含 [科目] 前綴，已截斷）
     note: str  # 實際繪製的備註（右對齊，已截斷；空字串表示無）
-    category_label: str  # 科目膠囊文字（逾期為「逾期」）
+    category_label: str  # 科目膠囊文字
     y0: int
     y1: int  # exclusive
 
@@ -430,17 +451,17 @@ def select_tasks(tasks: Iterable[BoardTask], today: date) -> list[DisplayTask]:
 def select_schedule(today: date, now_time: Union[time, datetime]) -> tuple[int, str]:
     """決定看板要顯示哪一天的課表與標題，回傳 (weekday 1..5, 標題字串)。
 
-    * 週一～週五 且 時間 < 16:00 → 今日課表（星期標籤 = 今天）
-    * 週一～週四 且 時間 >= 16:00 → 明日課表（星期標籤 = 明天）
-    * 週五 >= 16:00、週六全日、週日全日 → 下週一課表（星期標籤 = 週一）
+    * 週一～週五 且 時間 < 16:00 → 今日事（星期標籤 = 今天）
+    * 週一～週四 且 時間 >= 16:00 → 明日事（星期標籤 = 明天）
+    * 週五 >= 16:00、週六全日、週日全日 → 下週一事（星期標籤 = 週一）
     """
     minutes = now_time.hour * 60 + now_time.minute
     wd = today.isoweekday()  # 1=Mon .. 7=Sun
     if 1 <= wd <= 5 and minutes < 16 * 60:
-        return wd, "今日課表"
+        return wd, "今日事"
     if 1 <= wd <= 4 and minutes >= 16 * 60:
-        return wd + 1, "明日課表"
-    return 1, "下週一課表"
+        return wd + 1, "明日事"
+    return 1, "下週一事"
 
 
 # ---------------------------------------------------------------------------
@@ -833,6 +854,9 @@ class BoardRenderer:
         cap_x = _round(44 * scale)
         cap_r = max(3, _round(6 * scale))
         task_x = _round(122 * scale)
+        routine_scale = cb_size / 28.0
+        routine_transform = f"translate(0, {cy - cb_size // 2}) scale({routine_scale:.4f})"
+        routine_stroke_width = round(3.0 / routine_scale, 2)
 
         return TaskMetrics(
             row_h=row_h,
@@ -859,6 +883,9 @@ class BoardRenderer:
             note_gap=_round(16 * scale),
             cy=cy,
             sep_y=_round(68 * scale),
+            routine_transform=routine_transform,
+            routine_scale=routine_scale,
+            routine_stroke_width=routine_stroke_width,
         )
 
     def _format_task_texts(self, t: DisplayTask, metrics: TaskMetrics) -> tuple[str, str, str]:
@@ -866,17 +893,12 @@ class BoardRenderer:
         category = " ".join((t.category or "").split()) or "其他"
         task_weight = "medium" if t.done else "bold"
 
-        if t.overdue:
-            cap_label = "逾期"
-            cap_measure_font = self._font("bold", metrics.capsule_font)
-        else:
-            cap_weight = "medium" if t.done else "bold"
-            cap_measure_font = self._font(cap_weight, metrics.capsule_font)
-            cap_label = truncate_to_width(category, cap_measure_font, max(8, metrics.capsule_w - 8))
+        # 逾期以列首實心方框表示（不再使用「逾期」膠囊），所有列都顯示科目膠囊
+        cap_weight = "medium" if t.done else "bold"
+        cap_measure_font = self._font(cap_weight, metrics.capsule_font)
+        cap_label = truncate_to_width(category, cap_measure_font, max(8, metrics.capsule_w - 8))
 
         raw_task = " ".join((t.task or "").split())
-        if t.overdue:
-            raw_task = f"[{category}] {raw_task}" if category else raw_task
 
         note_font = self._font("medium", metrics.note_font)
         raw_note = " ".join((t.note or "").split())
@@ -991,6 +1013,13 @@ class BoardRenderer:
         advice_text = str(advice.get("text") or "")
         return {
             "place": panel.get("place") or weather_mod.DEFAULT_PLACE,
+            "place_font": WEATHER_PLACE_FONT,
+            "badge_font": WEATHER_BADGE_FONT,
+            "desc_font": WEATHER_DESC_FONT,
+            "feels_font": WEATHER_FEELS_FONT,
+            "pop_label_font": WEATHER_POP_LABEL_FONT,
+            "pop_font": WEATHER_POP_FONT,
+            "advice_font": WEATHER_ADVICE_FONT,
             "label": panel.get("label") or "今日",
             "night": bool(panel.get("label_night")),
             "has_data": has,
@@ -1014,13 +1043,15 @@ class BoardRenderer:
             "icon_x": self.lx,
             "icon_y": 68,
             "desc_x": self.lx + 106,
-            "desc_y": 92,
+            "desc_y": 90,
             "temp_x": self.lx + 104,
-            "temp_y": 144,
+            "temp_y": 146,
             "feels_x": self.lx + 106,
-            "feels_y": 172,
+            "feels_y": 176,
             "rain_x": self.lx,
             "rain_y": 206,
+            "pop_label_y": 12,
+            "pop_value_y": 40,
             "pill_x": pill_x,
             "pill_y": 206,
             "pill_w": WEATHER_PILL_W,
@@ -1033,7 +1064,7 @@ class BoardRenderer:
         title: str,
         weekday: Optional[int],
     ) -> dict:
-        title = (title or "今日課表").strip()
+        title = (title or "今日事").strip()
         periods_raw = split_periods(day.periods if day else "", MAX_PERIODS)
         # ≤5 節：單欄寬鬆行高 42；6~7 節：縮減行高 34，7 節結束於 572 < 必帶物品框 592
         row_h = SCHED_PERIOD_ROW_H_WIDE if len(periods_raw) <= 5 else SCHED_PERIOD_ROW_H_COMPACT
@@ -1050,7 +1081,7 @@ class BoardRenderer:
                     "subject": subject,
                     "top": top,
                     "num_baseline": top + 21,
-                    "subj_baseline": top + 22,
+                    "subj_baseline": top + 24,
                 }
             )
 
@@ -1073,6 +1104,10 @@ class BoardRenderer:
 
         return {
             "title": title,
+            "title_font": SCHED_TITLE_FONT,
+            "badge_font": SCHED_BADGE_FONT,
+            "period_font": SCHED_PERIOD_FONT,
+            "num_font": SCHED_NUM_FONT,
             "title_x": self.lx,
             "title_y": 316,
             "badge_text": badge_text,
@@ -1084,9 +1119,13 @@ class BoardRenderer:
             "periods": periods,
             "items_box": {
                 "has_items": has_items,
+                "label_font": ITEMS_LABEL_FONT,
+                "content_font": ITEMS_FONT,
+                "empty_font": ITEMS_EMPTY_FONT,
                 "lines": lines,
-                "line_ys": [654, 682][: len(lines)],
-                "label_y": 620,
+                "line_ys": [650, 680][: len(lines)],
+                "label_y": 618,
+                "empty_y": 647,
                 "box_x": self.lx,
                 "box_y": ITEMS_BOX_TOP,
                 "box_w": self.lw,
@@ -1103,17 +1142,28 @@ class BoardRenderer:
         progress_fill_w = _round(PROGRESS_BAR_W * done / total) if total else 0
         progress_fill_rx = min(6.0, progress_fill_w / 2.0) if progress_fill_w > 0 else 0
 
-        rows = [
-            {
-                "y0": layout.y0,
-                "text": layout.text,
-                "note": layout.note,
-                "done": layout.task.done,
-                "overdue": layout.task.overdue,
-                "category_label": layout.category_label,
-            }
-            for layout in plan.layouts
-        ]
+        rows = []
+        for layout in plan.layouts:
+            t = layout.task
+            if t.done:
+                symbol = "done"
+            elif t.overdue:
+                symbol = "overdue"
+            elif t.rank == 2:
+                symbol = "routine"
+            else:
+                symbol = "todo"
+            rows.append(
+                {
+                    "y0": layout.y0,
+                    "text": layout.text,
+                    "note": layout.note,
+                    "done": t.done,
+                    "overdue": t.overdue,
+                    "symbol": symbol,
+                    "category_label": layout.category_label,
+                }
+            )
         overflow = {
             "show": plan.hidden_count > 0,
             "y0": plan.overflow_y or 0,
@@ -1135,7 +1185,46 @@ class BoardRenderer:
 
     def _build_footer_context(self, status: Optional[dict]) -> dict:
         info = parse_kindle_status(status)
-        return {"source": FOOTER_SOURCE_TEXT, **info}
+        sync_font = self._font("medium", FOOTER_SYNC_FONT)
+        sync_right = self.rr - FOOTER_SYNC_RIGHT_OFFSET
+        sync_start = sync_right - sync_font.getlength(info["sync_text"])
+
+        legend_font = self._font("medium", LEGEND_FONT)
+        spec = [("todo", "待辦"), ("overdue", "逾期"), ("routine", "例行"), ("done", "完成")]
+        widths = [
+            LEGEND_SYMBOL_SIZE + LEGEND_SYMBOL_GAP + legend_font.getlength(label)
+            for _, label in spec
+        ]
+        total_w = sum(widths) + LEGEND_ITEM_GAP * (len(spec) - 1)
+        legend_right = sync_start - LEGEND_SYNC_GAP
+        x = legend_right - total_w
+        items = []
+        for (kind, label), width in zip(spec, widths):
+            items.append(
+                {
+                    "kind": kind,
+                    "label": label,
+                    "symbol_x": round(x, 1),
+                    "text_x": round(x + LEGEND_SYMBOL_SIZE + LEGEND_SYMBOL_GAP, 1),
+                }
+            )
+            x += width + LEGEND_ITEM_GAP
+
+        legend_scale = LEGEND_SYMBOL_SIZE / 28.0
+        legend = {
+            "show": True,
+            "entries": items,
+            "text_y": LEGEND_BASELINE,
+            "symbol_y": LEGEND_SYMBOL_TOP,
+            "symbol_size": LEGEND_SYMBOL_SIZE,
+            "font_size": LEGEND_FONT,
+            "heart_scale": legend_scale,
+            "heart_stroke": round(2.0 / legend_scale, 2),
+            "right": round(legend_right, 1),
+            "left": round(legend_right - total_w, 1),
+            "sync_start": round(sync_start, 1),
+        }
+        return {"source": FOOTER_SOURCE_TEXT, **info, "legend": legend}
 
     # ---- SVG / 影像 -------------------------------------------------------
 

@@ -210,6 +210,70 @@ function addTask(pin, payload) {
 }
 
 /**
+ * 依 id 更新既有任務的 date / category / task / note（done 狀態不變）。
+ * payload 格式與 addTask 相同：{ date, category, task, note }。
+ */
+function updateTask(pin, id, payload) {
+  try {
+    assertPin_(pin);
+    id = String(id === null || id === undefined ? '' : id).trim();
+    if (!id) throw new Error('缺少任務 id');
+    if (!payload || typeof payload !== 'object') throw new Error('參數錯誤');
+
+    var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || CODE_TZ_;
+    var rawDate = payload.date === null || payload.date === undefined ? '' : String(payload.date).trim();
+    if (!rawDate) throw new Error('請選擇日期');
+    var date = codeNormalizeDate_(rawDate, tz);
+    if (date !== 'DAILY' && codeParseDateKey_(date) === null) {
+      throw new Error('日期格式須為 YYYY-MM-DD 或 DAILY');
+    }
+
+    var category = String(payload.category === null || payload.category === undefined ? '' : payload.category).trim();
+    if (!category) category = '其他';
+    if (CODE_CATEGORIES_.indexOf(category) === -1) {
+      throw new Error('科目不合法，請選擇：' + CODE_CATEGORIES_.join('、'));
+    }
+
+    var task = String(payload.task === null || payload.task === undefined ? '' : payload.task)
+      .replace(/\r\n?/g, '\n')
+      .trim();
+    if (!task) throw new Error('請輸入任務內容');
+    if (task.length > 500) throw new Error('任務內容過長（最多 500 字）');
+
+    var note = String(payload.note === null || payload.note === undefined ? '' : payload.note)
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (note.length > 200) note = note.slice(0, 200);
+
+    var updated = withScriptLock_(function () {
+      var sheet = getTasksSheet_();
+      var col = codeTasksHeaderColumns_(sheet);
+      var lastRow = sheet.getLastRow();
+      if (lastRow < 2) throw new Error('找不到任務');
+      var ids = sheet.getRange(2, col.id + 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        var rowId = String(ids[i][0] === null || ids[i][0] === undefined ? '' : ids[i][0]).trim();
+        if (rowId === id) {
+          var row = i + 2;
+          sheet.getRange(row, col.date + 1).setNumberFormat('@').setValue(date);
+          if (col.category !== undefined) sheet.getRange(row, col.category + 1).setValue(category);
+          sheet.getRange(row, col.task + 1).setNumberFormat('@').setValue(codePlainText_(task));
+          if (col.note !== undefined) {
+            sheet.getRange(row, col.note + 1).setNumberFormat('@').setValue(codePlainText_(note));
+          }
+          return { id: id, date: date, category: category, task: task, note: note };
+        }
+      }
+      throw new Error('找不到任務（可能已被刪除）');
+    });
+
+    return ok_(updated);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
  * 依 id 切換（或設定）該列的 done 狀態。
  * done 省略時改為反轉目前狀態；有給值時以 boolean 寫入。
  */
@@ -329,6 +393,77 @@ function updateSchedule(pin, weekday, periods, items) {
       sheet.getRange(targetRow, col.items + 1).setNumberFormat('@').setValue(it);
 
       return { weekday: wd, periods: p, items: it };
+    });
+
+    return ok_(saved);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 一次更新整週（weekday 1~5）的課表：rows = [{ weekday, periods, items }, ...]。
+ * 只更新傳入的 weekday；找不到該 weekday 列時自動新增。回傳已儲存的 rows。
+ */
+function updateScheduleWeek(pin, rows) {
+  try {
+    assertPin_(pin);
+    if (!Array.isArray(rows) || !rows.length) throw new Error('參數錯誤');
+
+    var clean = {};
+    for (var i = 0; i < rows.length; i++) {
+      var item = rows[i] || {};
+      var wd = Number(item.weekday);
+      if (!(wd >= 1 && wd <= 5) || Math.floor(wd) !== wd) {
+        throw new Error('weekday 必須是 1～5 的整數');
+      }
+      var p = codePlainText_(
+        String(item.periods === null || item.periods === undefined ? '' : item.periods)
+          .replace(/\r\n?/g, '\n').trim()
+      );
+      var it = codePlainText_(
+        String(item.items === null || item.items === undefined ? '' : item.items)
+          .replace(/\r\n?/g, '\n').trim()
+      );
+      if (p.length > 300) throw new Error('第 ' + wd + ' 天的節次內容過長（最多 300 字）');
+      if (it.length > 300) throw new Error('第 ' + wd + ' 天的攜帶物品過長（最多 300 字）');
+      clean[wd] = { weekday: wd, periods: p, items: it };
+    }
+
+    var saved = withScriptLock_(function () {
+      var sheet = getScheduleSheet_();
+      var lastRow = sheet.getLastRow();
+      var lastCol = Math.max(sheet.getLastColumn(), 3);
+      var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+      var col = codeHeaderMap_(header);
+      if (col.weekday === undefined || col.periods === undefined || col.items === undefined) {
+        throw new Error('Schedule 標題列格式錯誤，請重新執行 setupSheets()');
+      }
+
+      var rowByWd = {};
+      if (lastRow >= 2) {
+        var wdVals = sheet.getRange(2, col.weekday + 1, lastRow - 1, 1).getValues();
+        for (var r = 0; r < wdVals.length; r++) {
+          var w = Number(wdVals[r][0]);
+          if (w >= 1 && w <= 5 && rowByWd[w] === undefined) rowByWd[w] = r + 2;
+        }
+      }
+      var nextRow = Math.max(lastRow + 1, 2);
+      var out = [];
+      for (var day = 1; day <= 5; day++) {
+        if (!clean[day]) continue;
+        var targetRow = rowByWd[day];
+        if (targetRow === undefined) {
+          targetRow = nextRow++;
+          sheet.getRange(targetRow, col.weekday + 1).setValue(day);
+          sheet.getRange(targetRow, col.weekday + 1).setNumberFormat('0');
+          rowByWd[day] = targetRow;
+        }
+        sheet.getRange(targetRow, col.periods + 1).setNumberFormat('@').setValue(clean[day].periods);
+        sheet.getRange(targetRow, col.items + 1).setNumberFormat('@').setValue(clean[day].items);
+        out.push({ weekday: day, periods: clean[day].periods, items: clean[day].items });
+      }
+      return out;
     });
 
     return ok_(saved);

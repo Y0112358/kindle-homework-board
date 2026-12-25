@@ -477,3 +477,35 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 已重新產生 `kindle_deploy/update.sh`（19038 bytes、LF）並覆寫 `D:\dashboard\update.sh`（備份 `update.sh.bak_v2`）。
   預期行為：拔掉 USB → KUAL Start → 約 4 秒後直接顯示快取看板（log `eips -g 顯示成功（啟動顯示快取）`）→ Wi-Fi 連線後
   （若 PNG 未變）略過重繪、呼叫 report 端點（log `已回報電量 XX%`）→ 下次 workflow 的 footer 會顯示實際電量與新 Sync 時間。
+
+### 8.7 v2.1 版面微調與網頁介面改版（2026-12-25 下午，使用者實機確認畫面更新正常後）
+
+使用者回饋「畫面更新沒有問題」並提出第二輪調整（含一則中途補充：「逾期」的氣泡用項目前的圖示表示即可）。已全部完成：
+
+**看板 layout（`renderer/render_board.py`、`renderer/templates/board.svg.j2`）**
+
+1. **標題改為「今日事」**：`select_schedule` 回傳 `今日事`／`明日事`／`下週一事`（16:00 切換與週末邏輯不變）；`_build_schedule_context` 預設標題 `今日事`。
+2. **左欄字型放大一級（課表項目＋氣象，待辦不變）**：
+   - 氣象：地區 16→18、時段徽章 14→16、描述 20→24、高低溫 44→48（最小 30，過寬自動縮）、體感 16→18、降雨標籤 13→15、降雨數值 24→28、建議膠囊 18→20；垂直位置跟著微調（desc_y 90、temp_y 146、feels_y 176、pop label/value y 12/40）。
+   - 課表：標題 26→30、星期徽章 16→18、科目 24→28（基線 top+24）、節次數字 18→20、必帶標籤 16→18、內容 22→26（基線 650/680、標籤 618）、空狀態 20→24；7 節列高仍 34、最後一節 top 544、結束 572（距必帶框 592 仍有 20px）。
+3. **列首狀態符號＋footer 圖例**：
+   - 一般待辦＝空心方框（沿用），逾期＝實心黑方框，例行（DAILY，rank=2）＝空心愛心（`HEART_PATH` 曲線，以 `translate + scale(cb/28)` 等比例縮小、stroke 反向縮放維持視覺 3px），已完成＝灰底白勾方框（沿用）。
+   - 依使用者補充，**移除逾期列的黑底「逾期」膠囊與 `[科目]` 前綴**：逾期列與一般列一樣顯示科目膠囊，只靠列首實心黑方框辨識。
+   - footer 在 `Sync:` 前方加入向量圖例：`□待辦 ■逾期 ♡例行 ☑完成`（13px 向量符號＋15 Medium `#444` 文字；位置由 Sync 文字實際寬度往左推算：`legend_right = sync_start - 24`，確保不與左側 `Open-Meteo · Google Sheets` 重疊）。
+4. 又一次踩到 **Jinja dict key 衝突**：footer 圖例原用 `legend.items`，在模板被解析成 `dict.items` 方法（`'builtin_function_or_method' object is not iterable`）→ 改名 `legend.entries`（如同先前 `s.items` → `s.items_box`）。**規則：傳入 Jinja 的 dict 永久避開 `items/keys/values/get/update/pop/clear` 等 key。**
+5. 測試更新為 **93 項全部通過**：新增氣象/課表字型尺寸、新位置、符號狀態、逾期膠囊移除、footer 圖例位置與內容等測試；`dist/v21_preview.png`（M=40、雨、7 節＋2 行必帶物品）、`dist/v21_preview_m20_1601.png`（M=20、16:01 晴、明日事）視覺確認正常。
+
+**網頁管理介面（`gas/Index.html`、`gas/Code.gs`，已部署 GAS 版本 4）**
+
+1. **分頁獨立與命名**：底部兩個分頁改名為 **待辦事項** 與 **課表（今日事）**，topbar 標題隨分頁切換；切到課表頁會自動結束批次選取與編輯狀態。
+2. **課表（今日事）＝週表格編輯（每週重複）**：保留原 `Schedule` 資料結構（weekday 1–5、periods、items），改以「週一～週五 × 第 1–7 節」表格呈現，每格一個科目輸入框（空白＝沒課），下方一列為每天必帶物品 textarea；今天欄位標示「・今天」；按「儲存整週課表」一次呼叫新後端 API `updateScheduleWeek(pin, rows)`（同一個 Lock 內更新 5 天，缺少的 weekday 自動新增），支援手機左右滑動。
+3. **待辦事項**：
+   - **編輯既有任務**：每列新增 ✎ 按鈕，展開行內編輯表單（今天／明天／每日例行膠囊、日期、科目、備註、任務內容），儲存呼叫新 API `updateTask(pin, id, payload)`（欄位驗證與 addTask 相同，done 不變）。
+   - **批次操作**：列表上方「☑ 批次選取」進入選取模式（點列或左側方框選取，已選取列有外框），底部固定操作列提供「完成／取消完成／刪除／結束」（Promise.all 呼叫 toggleTask/deleteTask，刪除前確認）；批次模式隱藏同步列與單列編輯/刪除按鈕。
+   - 保留原本樂觀 UI 勾選完成、單筆刪除、新增表單與「立即更新看板」按鈕。
+4. **驗證**：`node --check` 通過（Index.html 內嵌 JS 與 Code.gs）；DOM id 無缺漏、無重複，前端呼叫的 API 與 Code.gs 函式完全對應；用 headless Chrome + 注入 mock `google.script.run` 截圖檢查四個狀態（待辦頁、週表格、批次模式、行內編輯），並自動化互動測試確認：
+   - 修改週一第 1 節並儲存 → 呼叫 `updateScheduleWeek`，送出 5 天 rows，內容正確；
+   - 行內編輯第一筆任務 → 呼叫 `updateTask`，payload `{date, category, task, note}` 正確；
+   - 批次選取兩筆按「完成」→ 呼叫兩次 `toggleTask(id, true)`。
+   - 已 `clasp push --force`、`clasp version`（版本 4）、`clasp update-deployment <原 id> -V 4`；抓取線上 Web App HTML 確認含新字串（待辦事項、課表（今日事）、批次選取、updateScheduleWeek、updateTask、儲存整週課表）。
+5. 同時確認 **v2 電量回報修正生效**：GAS status 端點已由 Kindle 實際回報更新為 `{"ok":true,"battery":99,"syncedAtMs":1798176555392}`（先前 88% 為測試值）。

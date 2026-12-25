@@ -1,4 +1,5 @@
 {% set CLOUD = "M22,56 H76 C86,56 92,49 92,40 C92,32 86,25 78,24 C75,11 63,3 49,3 C36,3 25,11 22,23 C12,24 5,32 5,41 C5,50 12,56 22,56 Z" %}
+{% set HEART_PATH = "M14,25 C14,25 2,17 2,9 C2,5.2 5,2.5 8.7,2.5 C11,2.5 13,3.8 14,5.6 C15,3.8 17,2.5 19.3,2.5 C23,2.5 26,5.2 26,9 C26,17 14,25 14,25 Z" %}
 {% macro weather_icon(w) %}
     {% if w.icon == 'clear' %}
     <g transform="translate({{ w.icon_x }}, {{ w.icon_y }})" stroke="{{ w.icon_color }}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
@@ -64,25 +65,25 @@
 
   <!-- 左上：氣象資訊 -->
   <g class="font-sans">
-    <text x="{{ lx }}" y="{{ w.place_y }}" font-size="16" class="bold" fill="#333333">{{ w.place }}</text>
+    <text x="{{ lx }}" y="{{ w.place_y }}" font-size="{{ w.place_font }}" class="bold" fill="#333333">{{ w.place }}</text>
     {% if w.night %}
     <rect x="{{ w.badge_x }}" y="{{ w.badge_y }}" width="{{ w.badge_w }}" height="{{ w.badge_h }}" rx="4" fill="#000000" />
-    <text x="{{ w.badge_text_x }}" y="{{ w.badge_text_y }}" font-size="14" class="bold" fill="#FFFFFF" text-anchor="middle">{{ w.label }}</text>
+    <text x="{{ w.badge_text_x }}" y="{{ w.badge_text_y }}" font-size="{{ w.badge_font }}" class="bold" fill="#FFFFFF" text-anchor="middle">{{ w.label }}</text>
     {% else %}
     <rect x="{{ w.badge_x }}" y="{{ w.badge_y }}" width="{{ w.badge_w }}" height="{{ w.badge_h }}" rx="4" fill="#FFFFFF" stroke="#000000" stroke-width="1.5" />
-    <text x="{{ w.badge_text_x }}" y="{{ w.badge_text_y }}" font-size="14" class="bold" fill="#000000" text-anchor="middle">{{ w.label }}</text>
+    <text x="{{ w.badge_text_x }}" y="{{ w.badge_text_y }}" font-size="{{ w.badge_font }}" class="bold" fill="#000000" text-anchor="middle">{{ w.label }}</text>
     {% endif %}
     {{ weather_icon(w) }}
-    <text x="{{ w.desc_x }}" y="{{ w.desc_y }}" font-size="20" class="bold" fill="{% if w.has_data %}#000000{% else %}#777777{% endif %}">{{ w.desc }}</text>
+    <text x="{{ w.desc_x }}" y="{{ w.desc_y }}" font-size="{{ w.desc_font }}" class="bold" fill="{% if w.has_data %}#000000{% else %}#777777{% endif %}">{{ w.desc }}</text>
     <text x="{{ w.temp_x }}" y="{{ w.temp_y }}" font-size="{{ w.temp_font }}" class="bold" fill="{% if w.has_data %}#000000{% else %}#777777{% endif %}" letter-spacing="-1">{{ w.temp_text }}</text>
     {% if w.feels_text %}
-    <text x="{{ w.feels_x }}" y="{{ w.feels_y }}" font-size="16" class="medium" fill="#555555">{{ w.feels_text }}</text>
+    <text x="{{ w.feels_x }}" y="{{ w.feels_y }}" font-size="{{ w.feels_font }}" class="medium" fill="#555555">{{ w.feels_text }}</text>
     {% endif %}
 
     <g transform="translate({{ w.rain_x }}, {{ w.rain_y }})">
       <path d="M10,2 C10,2 2,13 2,19 C2,24 5.5,27 10,27 C14.5,27 18,24 18,19 C18,13 10,2 10,2 Z" fill="{% if w.has_data %}#000000{% else %}#BBBBBB{% endif %}" />
-      <text x="26" y="11" font-size="13" class="medium" fill="#444444">最高降雨機率</text>
-      <text x="26" y="36" font-size="24" class="bold" fill="{% if w.has_data %}#000000{% else %}#777777{% endif %}">{{ w.pop_text }}</text>
+      <text x="26" y="{{ w.pop_label_y }}" font-size="{{ w.pop_label_font }}" class="medium" fill="#444444">最高降雨機率</text>
+      <text x="26" y="{{ w.pop_value_y }}" font-size="{{ w.pop_font }}" class="bold" fill="{% if w.has_data %}#000000{% else %}#777777{% endif %}">{{ w.pop_text }}</text>
     </g>
 
     {% if w.show_advice %}
@@ -92,10 +93,10 @@
         <path d="M2,12 C2,5 7,1 12,1 C17,1 22,5 22,12 Z" fill="#FFFFFF" />
         <path d="M12,12 V19 C12,21 10.5,22 9,22" />
       </g>
-      <text x="{{ w.pill_x + 50 }}" y="{{ w.pill_y + 27 }}" font-size="18" class="bold" fill="#FFFFFF">{{ w.advice_text }}</text>
+      <text x="{{ w.pill_x + 50 }}" y="{{ w.pill_y + 27 }}" font-size="{{ w.advice_font }}" class="bold" fill="#FFFFFF">{{ w.advice_text }}</text>
       {% else %}
       <rect x="{{ w.pill_x }}" y="{{ w.pill_y }}" width="{{ w.pill_w }}" height="{{ w.pill_h }}" rx="20" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
-      <text x="{{ w.pill_x + 102 }}" y="{{ w.pill_y + 27 }}" font-size="18" class="bold" fill="#000000" text-anchor="middle">{{ w.advice_text }}</text>
+      <text x="{{ w.pill_x + 102 }}" y="{{ w.pill_y + 27 }}" font-size="{{ w.advice_font }}" class="bold" fill="#000000" text-anchor="middle">{{ w.advice_text }}</text>
       {% endif %}
     {% endif %}
   </g>
@@ -105,31 +106,31 @@
 
   <!-- 左下：課表與必帶物品 -->
   <g class="font-sans">
-    <text x="{{ lx }}" y="{{ s.title_y }}" font-size="26" class="bold" fill="#000000">{{ s.title }}</text>
+    <text x="{{ lx }}" y="{{ s.title_y }}" font-size="{{ s.title_font }}" class="bold" fill="#000000">{{ s.title }}</text>
     {% if s.badge_text %}
     <rect x="{{ s.badge_x }}" y="{{ s.badge_y }}" width="56" height="28" rx="6" fill="#000000" />
-    <text x="{{ s.badge_text_x }}" y="{{ s.badge_text_y }}" font-size="16" class="bold" fill="#FFFFFF" text-anchor="middle">{{ s.badge_text }}</text>
+    <text x="{{ s.badge_text_x }}" y="{{ s.badge_text_y }}" font-size="{{ s.badge_font }}" class="bold" fill="#FFFFFF" text-anchor="middle">{{ s.badge_text }}</text>
     {% endif %}
 
     {% if s.has_periods %}
     {% for p in s.periods %}
     <rect x="{{ lx }}" y="{{ p.top }}" width="28" height="28" rx="4" fill="#E8E8E8" />
-    <text x="{{ lx + 14 }}" y="{{ p.num_baseline }}" font-size="18" class="bold" fill="#000000" text-anchor="middle">{{ p.n }}</text>
-    <text x="{{ lx + 42 }}" y="{{ p.subj_baseline }}" font-size="24" class="medium" fill="#000000">{{ p.subject }}</text>
+    <text x="{{ lx + 14 }}" y="{{ p.num_baseline }}" font-size="{{ s.num_font }}" class="bold" fill="#000000" text-anchor="middle">{{ p.n }}</text>
+    <text x="{{ lx + 42 }}" y="{{ p.subj_baseline }}" font-size="{{ s.period_font }}" class="medium" fill="#000000">{{ p.subject }}</text>
     {% endfor %}
     {% else %}
-    <text x="{{ lx }}" y="362" font-size="20" class="medium" fill="#777777">尚無課表資料</text>
+    <text x="{{ lx }}" y="362" font-size="22" class="medium" fill="#777777">尚無課表資料</text>
     {% endif %}
 
     {% if s.items_box.has_items %}
     <rect x="{{ lx }}" y="592" width="{{ lw }}" height="96" rx="10" fill="#1A1A1A" />
-    <text x="{{ lx + 18 }}" y="{{ s.items_box.label_y }}" font-size="16" class="bold" fill="#CCCCCC">必帶物品提醒</text>
+    <text x="{{ lx + 18 }}" y="{{ s.items_box.label_y }}" font-size="{{ s.items_box.label_font }}" class="bold" fill="#CCCCCC">必帶物品提醒</text>
     {% for line in s.items_box.lines %}
-    <text x="{{ lx + 18 }}" y="{{ s.items_box.line_ys[loop.index0] }}" font-size="22" class="bold" fill="#FFFFFF">{{ line }}</text>
+    <text x="{{ lx + 18 }}" y="{{ s.items_box.line_ys[loop.index0] }}" font-size="{{ s.items_box.content_font }}" class="bold" fill="#FFFFFF">{{ line }}</text>
     {% endfor %}
     {% else %}
     <rect x="{{ lx }}" y="592" width="{{ lw }}" height="96" rx="10" fill="#FFFFFF" stroke="#999999" stroke-width="2" stroke-dasharray="6 4" />
-    <text x="{{ lx + lw / 2 }}" y="647" font-size="20" class="medium" fill="#777777" text-anchor="middle">無特別攜帶物品</text>
+    <text x="{{ lx + lw / 2 }}" y="{{ s.items_box.empty_y }}" font-size="{{ s.items_box.empty_font }}" class="medium" fill="#777777" text-anchor="middle">無特別攜帶物品</text>
     {% endif %}
   </g>
 
@@ -151,16 +152,19 @@
 
     {% for row in t.rows %}
     <g transform="translate({{ rx }}, {{ row.y0 }})">
-      {% if row.done %}
+      {% if row.symbol == 'done' %}
       <rect x="0" y="{{ m.cb_top }}" width="{{ m.checkbox_size }}" height="{{ m.checkbox_size }}" rx="{{ m.checkbox_radius }}" fill="#555555" stroke="#555555" stroke-width="{{ m.checkbox_stroke }}" />
       <path d="{{ m.check_path }}" fill="none" stroke="#FFFFFF" stroke-width="{{ m.check_stroke }}" stroke-linecap="round" stroke-linejoin="round" />
+      {% elif row.symbol == 'overdue' %}
+      <rect x="0" y="{{ m.cb_top }}" width="{{ m.checkbox_size }}" height="{{ m.checkbox_size }}" rx="{{ m.checkbox_radius }}" fill="#000000" stroke="#000000" stroke-width="{{ m.checkbox_stroke }}" />
+      {% elif row.symbol == 'routine' %}
+      <g transform="{{ m.routine_transform }}" fill="none" stroke="#000000" stroke-width="{{ '%.2f'|format(m.routine_stroke_width) }}" stroke-linecap="round" stroke-linejoin="round">
+        <path d="{{ HEART_PATH }}" />
+      </g>
       {% else %}
       <rect x="0" y="{{ m.cb_top }}" width="{{ m.checkbox_size }}" height="{{ m.checkbox_size }}" rx="{{ m.checkbox_radius }}" fill="#FFFFFF" stroke="#000000" stroke-width="{{ m.checkbox_stroke }}" />
       {% endif %}
-      {% if row.overdue %}
-      <rect x="{{ m.capsule_x }}" y="{{ m.cap_top }}" width="{{ m.capsule_w }}" height="{{ m.capsule_h }}" rx="{{ m.capsule_radius }}" fill="#000000" />
-      <text x="{{ m.cap_text_x }}" y="{{ m.cap_text_y }}" font-size="{{ m.capsule_font }}" class="bold" fill="#FFFFFF" text-anchor="middle">逾期</text>
-      {% elif row.done %}
+      {% if row.done %}
       <rect x="{{ m.capsule_x }}" y="{{ m.cap_top }}" width="{{ m.capsule_w }}" height="{{ m.capsule_h }}" rx="{{ m.capsule_radius }}" fill="#F4F4F4" stroke="#999999" stroke-width="1.5" />
       <text x="{{ m.cap_text_x }}" y="{{ m.cap_text_y }}" font-size="{{ m.capsule_font }}" class="medium" fill="#777777" text-anchor="middle">{{ row.category_label }}</text>
       {% else %}
@@ -195,6 +199,23 @@
   <line x1="{{ M }}" y1="712" x2="{{ W }}" y2="712" stroke="#333333" stroke-width="1.5" />
   <g class="font-sans">
     <text x="{{ lx }}" y="741" font-size="15" class="regular" fill="#666666">{{ f.source }}</text>
+    {% if f.legend.show %}
+    {% for it in f.legend.entries %}
+    <text x="{{ it.text_x }}" y="{{ f.legend.text_y }}" font-size="{{ f.legend.font_size }}" class="medium" fill="#444444">{{ it.label }}</text>
+      {% if it.kind == 'todo' %}
+      <rect x="{{ it.symbol_x }}" y="{{ f.legend.symbol_y }}" width="{{ f.legend.symbol_size }}" height="{{ f.legend.symbol_size }}" rx="2.5" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
+      {% elif it.kind == 'overdue' %}
+      <rect x="{{ it.symbol_x }}" y="{{ f.legend.symbol_y }}" width="{{ f.legend.symbol_size }}" height="{{ f.legend.symbol_size }}" rx="2.5" fill="#000000" stroke="#000000" stroke-width="2" />
+      {% elif it.kind == 'routine' %}
+      <g transform="translate({{ it.symbol_x }}, {{ f.legend.symbol_y }}) scale({{ '%.4f'|format(f.legend.heart_scale) }})" fill="none" stroke="#000000" stroke-width="{{ '%.2f'|format(f.legend.heart_stroke) }}" stroke-linecap="round" stroke-linejoin="round">
+        <path d="{{ HEART_PATH }}" />
+      </g>
+      {% elif it.kind == 'done' %}
+      <rect x="{{ it.symbol_x }}" y="{{ f.legend.symbol_y }}" width="{{ f.legend.symbol_size }}" height="{{ f.legend.symbol_size }}" rx="2.5" fill="#555555" stroke="#555555" stroke-width="1.5" />
+      <path d="M{{ '%.1f'|format(it.symbol_x + 2.8) }},{{ '%.1f'|format(f.legend.symbol_y + 6.5) }} L{{ '%.1f'|format(it.symbol_x + 5.6) }},{{ '%.1f'|format(f.legend.symbol_y + 9.3) }} L{{ '%.1f'|format(it.symbol_x + 10.2) }},{{ '%.1f'|format(f.legend.symbol_y + 3.7) }}" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      {% endif %}
+    {% endfor %}
+    {% endif %}
     <text x="{{ rr - 134 }}" y="742" font-size="18" class="medium" fill="#222222" text-anchor="end">{{ f.sync_text }}</text>
     <g transform="translate({{ rr - 106 }}, 726)">
       <rect x="0" y="0" width="34" height="18" rx="3" fill="none" stroke="#000000" stroke-width="2" />

@@ -247,30 +247,30 @@ class ScheduleSelectionTests(unittest.TestCase):
     def test_weekday_before_16_shows_today(self):
         monday = date(2026, 12, 21)
         self.assertEqual(monday.isoweekday(), 1)
-        self.assertEqual(rb.select_schedule(monday, time(8, 0)), (1, "今日課表"))
-        self.assertEqual(rb.select_schedule(monday, time(15, 59)), (1, "今日課表"))
+        self.assertEqual(rb.select_schedule(monday, time(8, 0)), (1, "今日事"))
+        self.assertEqual(rb.select_schedule(monday, time(15, 59)), (1, "今日事"))
 
     def test_weekday_at_or_after_16_shows_tomorrow(self):
         monday = date(2026, 12, 21)
-        self.assertEqual(rb.select_schedule(monday, time(16, 0)), (2, "明日課表"))
-        self.assertEqual(rb.select_schedule(monday, time(16, 1)), (2, "明日課表"))
+        self.assertEqual(rb.select_schedule(monday, time(16, 0)), (2, "明日事"))
+        self.assertEqual(rb.select_schedule(monday, time(16, 1)), (2, "明日事"))
         # 接受 datetime 物件
-        self.assertEqual(rb.select_schedule(monday, datetime(2026, 12, 21, 16, 1)), (2, "明日課表"))
+        self.assertEqual(rb.select_schedule(monday, datetime(2026, 12, 21, 16, 1)), (2, "明日事"))
         # 週四 16:00 後顯示週五
-        self.assertEqual(rb.select_schedule(date(2026, 12, 24), time(18, 30)), (5, "明日課表"))
+        self.assertEqual(rb.select_schedule(date(2026, 12, 24), time(18, 30)), (5, "明日事"))
 
     def test_friday_after_16_weekend_shows_next_monday(self):
         friday = date(2026, 12, 25)
         self.assertEqual(friday.isoweekday(), 5)
-        self.assertEqual(rb.select_schedule(friday, time(15, 59)), (5, "今日課表"))
-        self.assertEqual(rb.select_schedule(friday, time(16, 5)), (1, "下週一課表"))
+        self.assertEqual(rb.select_schedule(friday, time(15, 59)), (5, "今日事"))
+        self.assertEqual(rb.select_schedule(friday, time(16, 5)), (1, "下週一事"))
 
         saturday = date(2026, 12, 26)
         sunday = date(2026, 12, 27)
         self.assertEqual(saturday.isoweekday(), 6)
         self.assertEqual(sunday.isoweekday(), 7)
-        self.assertEqual(rb.select_schedule(saturday, time(9, 0)), (1, "下週一課表"))
-        self.assertEqual(rb.select_schedule(sunday, time(20, 0)), (1, "下週一課表"))
+        self.assertEqual(rb.select_schedule(saturday, time(9, 0)), (1, "下週一事"))
+        self.assertEqual(rb.select_schedule(sunday, time(20, 0)), (1, "下週一事"))
 
     def test_parse_schedule_fixture(self):
         days = rb.parse_schedule_csv(SCHEDULE_CSV.read_text(encoding="utf-8"))
@@ -436,6 +436,21 @@ class WeatherPanelTests(unittest.TestCase):
         self.assertEqual(w["advice_text"], "注意保暖外套")
         self.assertFalse(w["advice_emphasis"])
 
+    def test_weather_fonts_enlarged_one_level(self):
+        w = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
+        self.assertEqual(w["place_font"], 18)
+        self.assertEqual(w["badge_font"], 16)
+        self.assertEqual(w["desc_font"], 24)
+        self.assertEqual(w["temp_font"], 48)
+        self.assertEqual(w["feels_font"], 18)
+        self.assertEqual(w["pop_label_font"], 15)
+        self.assertEqual(w["pop_font"], 28)
+        self.assertEqual(w["advice_font"], 20)
+        self.assertEqual((w["desc_y"], w["temp_y"], w["feels_y"]), (90, 146, 176))
+        self.assertEqual((w["pop_label_y"], w["pop_value_y"]), (12, 40))
+        # 與其他元素不重疊：降雨數值底部仍在分隔線 y=272 之上
+        self.assertLess(w["rain_y"] + w["pop_value_y"] + 6, 272)
+
     def test_missing_weather_renders_placeholder(self):
         for weather in (None, {}, {"available": False, "days": {}}):
             w = self.renderer._build_weather_context(weather, datetime(2026, 12, 21, 9, 0, tzinfo=TZ))
@@ -451,17 +466,17 @@ class WeatherPanelTests(unittest.TestCase):
 
     def test_svg_contains_weather_texts(self):
         now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
-        svg = self.renderer.build_svg([], None, "今日課表", now, weather=self.weather, schedule_weekday=1)
+        svg = self.renderer.build_svg([], None, "今日事", now, weather=self.weather, schedule_weekday=1)
         for text in ("新北市新莊區", ">今日<", "陣雨", "16°–24°C", "體感 15°–23°C", "最高降雨機率", "70%", "建議攜帶雨具"):
             self.assertIn(text, svg)
-        svg_missing = self.renderer.build_svg([], None, "今日課表", now, weather=None, schedule_weekday=1)
+        svg_missing = self.renderer.build_svg([], None, "今日事", now, weather=None, schedule_weekday=1)
         self.assertIn("尚無天氣資料", svg_missing)
         self.assertIn("--%", svg_missing)
         self.assertNotIn("建議攜帶雨具", svg_missing)
 
     def test_svg_switches_badge_and_icon_at_16(self):
         svg_pm = self.renderer.build_svg(
-            [], None, "明日課表", datetime(2026, 12, 21, 16, 1, tzinfo=TZ),
+            [], None, "明日事", datetime(2026, 12, 21, 16, 1, tzinfo=TZ),
             weather=self.weather, schedule_weekday=2,
         )
         self.assertIn(">明日<", svg_pm)
@@ -478,7 +493,7 @@ class SchedulePanelTests(unittest.TestCase):
 
     def test_seven_periods_compact_rows_do_not_overlap_items_box(self):
         day = rb.ScheduleDay(1, SEVEN_PERIODS, "運動服、水壺")
-        ctx = self.renderer._build_schedule_context(day, "今日課表", 1)
+        ctx = self.renderer._build_schedule_context(day, "今日事", 1)
         periods = ctx["periods"]
         self.assertEqual(len(periods), 7)
         self.assertTrue(ctx["has_periods"])
@@ -492,7 +507,7 @@ class SchedulePanelTests(unittest.TestCase):
 
     def test_up_to_five_periods_use_wide_rows(self):
         day = rb.ScheduleDay(1, "國語/數學/英語/自然/體育", "")
-        ctx = self.renderer._build_schedule_context(day, "今日課表", 1)
+        ctx = self.renderer._build_schedule_context(day, "今日事", 1)
         periods = ctx["periods"]
         self.assertEqual(len(periods), 5)
         self.assertEqual(periods[1]["top"] - periods[0]["top"], rb.SCHED_PERIOD_ROW_H_WIDE)
@@ -500,7 +515,7 @@ class SchedulePanelTests(unittest.TestCase):
 
     def test_subject_truncated_to_column_width(self):
         day = rb.ScheduleDay(1, "非常非常非常非常長的科目名稱/數學", "")
-        ctx = self.renderer._build_schedule_context(day, "今日課表", 1)
+        ctx = self.renderer._build_schedule_context(day, "今日事", 1)
         subject = ctx["periods"][0]["subject"]
         self.assertTrue(subject.endswith("…"))
         font = self.renderer._font("medium", rb.SCHED_PERIOD_FONT)
@@ -509,59 +524,73 @@ class SchedulePanelTests(unittest.TestCase):
     def test_badge_x_follows_title_width_without_overlap(self):
         day = rb.ScheduleDay(1, SEVEN_PERIODS, "")
         title_font = self.renderer._font("bold", rb.SCHED_TITLE_FONT)
-        for title in ("今日課表", "明日課表", "下週一課表"):
+        for title in ("今日事", "明日事", "下週一事"):
             ctx = self.renderer._build_schedule_context(day, title, 1)
             title_end = ctx["title_x"] + title_font.getlength(title)
             self.assertGreaterEqual(ctx["badge_x"], title_end + 10)
             self.assertLessEqual(ctx["badge_x"] + 56, self.renderer.lr)
             self.assertEqual(ctx["badge_text"], "週一")
-        ctx_today = self.renderer._build_schedule_context(day, "今日課表", 1)
-        ctx_next = self.renderer._build_schedule_context(day, "下週一課表", 1)
-        # 5 字標題的徽章必須比 4 字標題更靠右，避免重疊
+        ctx_today = self.renderer._build_schedule_context(day, "今日事", 1)
+        ctx_next = self.renderer._build_schedule_context(day, "下週一事", 1)
+        # 4 字標題的徽章必須比 3 字標題更靠右，避免重疊
         self.assertGreater(ctx_next["badge_x"], ctx_today["badge_x"])
-        # margin 20 時與 SPEC 範本一致（x=160）
-        self.assertEqual(ctx_today["badge_x"], 160)
+        # 標題字型放大為 30px：44 + 3*30 + 12 = 146
+        self.assertEqual(ctx_today["badge_x"], 146)
 
     def test_items_box_filled_and_empty_states(self):
         filled = self.renderer._build_schedule_context(
-            rb.ScheduleDay(1, SEVEN_PERIODS, "運動服、水壺、直笛"), "今日課表", 1
+            rb.ScheduleDay(1, SEVEN_PERIODS, "運動服、水壺、直笛"), "今日事", 1
         )
         box = filled["items_box"]
         self.assertTrue(box["has_items"])
         self.assertEqual(box["lines"], ["運動服、水壺、直笛"])
-        self.assertEqual(box["line_ys"], [654])
+        self.assertEqual(box["line_ys"], [650])
+        self.assertEqual(box["label_y"], 618)
         self.assertEqual((box["box_x"], box["box_y"], box["box_w"], box["box_h"]), (44, 592, 336, 96))
 
-        empty = self.renderer._build_schedule_context(rb.ScheduleDay(1, SEVEN_PERIODS, ""), "今日課表", 1)
+        empty = self.renderer._build_schedule_context(rb.ScheduleDay(1, SEVEN_PERIODS, ""), "今日事", 1)
         self.assertFalse(empty["items_box"]["has_items"])
         self.assertEqual(empty["items_box"]["lines"], [])
 
-        svg_filled = self.renderer.build_svg([], rb.ScheduleDay(1, SEVEN_PERIODS, "運動服、水壺"), "今日課表",
+        svg_filled = self.renderer.build_svg([], rb.ScheduleDay(1, SEVEN_PERIODS, "運動服、水壺"), "今日事",
                                              datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
         self.assertIn("必帶物品提醒", svg_filled)
         self.assertNotIn("無特別攜帶物品", svg_filled)
-        svg_empty = self.renderer.build_svg([], rb.ScheduleDay(1, SEVEN_PERIODS, ""), "今日課表",
+        svg_empty = self.renderer.build_svg([], rb.ScheduleDay(1, SEVEN_PERIODS, ""), "今日事",
                                             datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
         self.assertIn("無特別攜帶物品", svg_empty)
         self.assertNotIn("必帶物品提醒", svg_empty)
 
     def test_long_items_wrap_to_at_most_two_lines(self):
         long_items = "運動服、水壺、直笛、美勞用具（色紙、膠水、剪刀）、跳繩、餐具、口罩、悠遊卡、健保卡、閱讀書"
-        ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, SEVEN_PERIODS, long_items), "今日課表", 1)
+        ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, SEVEN_PERIODS, long_items), "今日事", 1)
         box = ctx["items_box"]
         self.assertTrue(box["has_items"])
         self.assertEqual(len(box["lines"]), 2)
-        self.assertEqual(box["line_ys"], [654, 682])
+        self.assertEqual(box["line_ys"], [650, 680])
         font = self.renderer._font("bold", rb.ITEMS_FONT)
         for line in box["lines"]:
             self.assertLessEqual(font.getlength(line), self.renderer.lw - 36 + 0.01)
         self.assertTrue(box["lines"][-1].endswith("…"))
 
+    def test_schedule_fonts_enlarged_one_level(self):
+        ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, SEVEN_PERIODS, "運動服"), "今日事", 1)
+        self.assertEqual(ctx["title_font"], 30)
+        self.assertEqual(ctx["badge_font"], 18)
+        self.assertEqual(ctx["period_font"], 28)
+        self.assertEqual(ctx["num_font"], 20)
+        box = ctx["items_box"]
+        self.assertEqual((box["label_font"], box["content_font"], box["empty_font"]), (18, 26, 24))
+        # 7 節放大字型後列距 34、基線 top+24 仍不碰到必帶框
+        self.assertEqual(ctx["periods"][1]["subj_baseline"] - ctx["periods"][0]["subj_baseline"], 34)
+        self.assertEqual(ctx["periods"][-1]["subj_baseline"], 544 + 24)
+        self.assertLessEqual(ctx["periods"][-1]["top"] + 28, rb.ITEMS_BOX_TOP)
+
     def test_missing_schedule_shows_placeholder(self):
-        ctx = self.renderer._build_schedule_context(None, "今日課表", 1)
+        ctx = self.renderer._build_schedule_context(None, "今日事", 1)
         self.assertFalse(ctx["has_periods"])
         self.assertFalse(ctx["items_box"]["has_items"])
-        svg = self.renderer.build_svg([], None, "今日課表", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
+        svg = self.renderer.build_svg([], None, "今日事", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
         self.assertIn("尚無課表資料", svg)
 
 
@@ -662,8 +691,9 @@ class TaskPlanTests(unittest.TestCase):
         ]
         plan = self.renderer.plan_tasks(tasks)
         overdue, normal, done = plan.layouts
-        self.assertTrue(overdue.text.startswith("[英語] "))
-        self.assertEqual(overdue.category_label, "逾期")
+        # 逾期以列首實心方框表示，不再有「逾期」膠囊與 [科目] 前綴
+        self.assertEqual(overdue.text, "Unit 4 單字訂正")
+        self.assertEqual(overdue.category_label, "英語")
         self.assertEqual(normal.category_label, "國語")
         self.assertFalse(normal.text.startswith("["))
         self.assertEqual(normal.note, "約 20 min")
@@ -671,12 +701,47 @@ class TaskPlanTests(unittest.TestCase):
         self.assertEqual(done.note, "已完成")
 
         now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
-        svg = self.renderer.build_svg(tasks, None, "今日課表", now, schedule_weekday=1)
-        self.assertIn("[英語] Unit 4 單字訂正", svg)
-        self.assertIn(">逾期<", svg)
+        svg = self.renderer.build_svg(tasks, None, "今日事", now, schedule_weekday=1)
+        self.assertIn(">Unit 4 單字訂正<", svg)
+        # 「逾期」只出現在 footer 圖例，不再有列上的黑底逾期膠囊
+        self.assertEqual(svg.count(">逾期<"), 1)
+        self.assertNotIn('text-anchor="middle">逾期<', svg)
         self.assertIn('text-decoration="line-through"', svg)
         self.assertIn("已完成 1 / 3", svg)
         self.assertIn("尚有 2 項未完成", svg)
+
+    def test_task_symbols_match_state(self):
+        tasks = [
+            _make_display("逾期任務", category="英語", overdue=True, order=0),
+            _make_display("今日任務", category="數學", order=1),
+            _make_display("例行任務", category="例行", order=2),
+        ]
+        tasks[2] = rb.DisplayTask(
+            category="例行", task="例行任務", note="", done=False, overdue=False,
+            rank=2, due=None, order=2,
+        )
+        ctx = self.renderer._build_tasks_context(tasks)
+        self.assertEqual([r["symbol"] for r in ctx["rows"]], ["overdue", "todo", "routine"])
+        done_ctx = self.renderer._build_tasks_context(
+            [rb.DisplayTask(category="例行", task="例行已完成", note="", done=True, overdue=False,
+                            rank=2, due=None, order=0)]
+        )
+        self.assertEqual(done_ctx["rows"][0]["symbol"], "done")
+
+        now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
+        svg = self.renderer.build_svg(tasks, None, "今日事", now, schedule_weekday=1)
+        # 逾期列首為實心黑方框（1 列 + footer 圖例 = 2 次）
+        self.assertEqual(svg.count('fill="#000000" stroke="#000000"'), 2)
+        # 逾期列改用一般科目膠囊，不再有「逾期」文字膠囊
+        self.assertIn(">英語<", svg)
+        self.assertEqual(svg.count(">逾期<"), 1)
+        self.assertNotIn('text-anchor="middle">逾期<', svg)
+        # 例行空心愛心：1 個任務列 + 1 個 footer 圖例 = 2 次
+        self.assertEqual(svg.count(rb.HEART_PATH), 2)
+        # 一般待辦列首仍是空心方框
+        self.assertIn('fill="#FFFFFF" stroke="#000000"', svg)
+        # 已完成的灰底白勾仍存在
+        self.assertIn('fill="#555555" stroke="#555555"', svg)
 
     def test_long_note_truncated_and_right_aligned(self):
         tasks = [_make_display("任務", note="備註" * 60)]
@@ -712,7 +777,7 @@ class TaskPlanTests(unittest.TestCase):
         empty_ctx = self.renderer._build_tasks_context([])
         self.assertEqual((empty_ctx["total"], empty_ctx["progress_fill_w"]), (0, 0))
         self.assertFalse(empty_ctx["has_tasks"])
-        svg = self.renderer.build_svg([], None, "今日課表", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
+        svg = self.renderer.build_svg([], None, "今日事", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
         self.assertIn("今天沒有作業，好好休息！", svg)
 
 
@@ -758,13 +823,36 @@ class FooterStatusTests(unittest.TestCase):
 
     def test_svg_footer_contains_sync_and_battery(self):
         now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
-        svg = self.renderer.build_svg([], None, "今日課表", now, status=_sample_status(), schedule_weekday=1)
+        svg = self.renderer.build_svg([], None, "今日事", now, status=_sample_status(), schedule_weekday=1)
         self.assertIn("Sync: 12/25 11:31", svg)
         self.assertIn(">88%<", svg)
         self.assertIn("Open-Meteo · Google Sheets", svg)
-        svg_unknown = self.renderer.build_svg([], None, "今日課表", now, status=None, schedule_weekday=1)
+        svg_unknown = self.renderer.build_svg([], None, "今日事", now, status=None, schedule_weekday=1)
         self.assertIn("Sync: --/-- --:--", svg_unknown)
         self.assertIn(">--%<", svg_unknown)
+
+    def test_footer_legend_before_sync(self):
+        now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
+        svg = self.renderer.build_svg([], None, "今日事", now, status=_sample_status(), schedule_weekday=1)
+        footer_ctx = self.renderer._build_footer_context(_sample_status())
+        legend = footer_ctx["legend"]
+        self.assertTrue(legend["show"])
+        self.assertEqual([e["kind"] for e in legend["entries"]], ["todo", "overdue", "routine", "done"])
+        self.assertEqual([e["label"] for e in legend["entries"]], ["待辦", "逾期", "例行", "完成"])
+        # 圖例在 Sync 文字前方，且不與左側資料來源重疊
+        self.assertLess(legend["right"], legend["sync_start"])
+        source_font = self.renderer._font("regular", rb.FOOTER_SOURCE_FONT)
+        source_end = self.renderer.lx + source_font.getlength(rb.FOOTER_SOURCE_TEXT)
+        self.assertGreater(legend["left"], source_end + 10)
+        xs = [e["symbol_x"] for e in legend["entries"]]
+        self.assertEqual(xs, sorted(xs))
+        for text in ("待辦", "逾期", "例行", "完成", "Sync: 12/25 11:31", "88%"):
+            self.assertIn(text, svg)
+        # 文件順序：圖例在 Sync 之前
+        self.assertLess(svg.index(">待辦<"), svg.index("Sync: 12/25 11:31"))
+        self.assertLess(svg.index(">完成<"), svg.index("Sync: 12/25 11:31"))
+        self.assertEqual((legend["text_y"], legend["symbol_y"]), (741, 730))
+        self.assertAlmostEqual(legend["heart_scale"], 13 / 28.0, places=5)
 
     def test_load_status_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -864,17 +952,17 @@ class RenderOutputTests(unittest.TestCase):
         svg_pm = self.renderer40.build_svg(
             rb.select_tasks(rb.parse_tasks_csv(self.tasks_csv), date(2026, 12, 21)),
             rb.parse_schedule_csv(self.schedule_csv).get(2),
-            "明日課表",
+            "明日事",
             self.now_1601,
             weather=self.weather,
             status=self.status,
             schedule_weekday=2,
         )
-        self.assertIn("明日課表", svg_pm)
+        self.assertIn("明日事", svg_pm)
         self.assertIn(">週二<", svg_pm)
 
     def test_friday_1605_and_sunday_show_same_next_monday_schedule(self):
-        # 2026-12-25（五）16:05 與 12-27（日）10:00 都顯示「下週一課表」與週一課表內容
+        # 2026-12-25（五）16:05 與 12-27（日）10:00 都顯示「下週一事」與週一課表內容
         empty_tasks = "id,date,category,task,note,done\n"
         fri = rb.generate_board_image(
             empty_tasks, self.schedule_csv, now=datetime(2026, 12, 25, 16, 5, tzinfo=TZ),
@@ -954,7 +1042,7 @@ class RenderOutputTests(unittest.TestCase):
         long_items = "運動服、水壺、直笛、美勞用具（色紙、膠水、剪刀）、跳繩、餐具、口罩、悠遊卡、健保卡、閱讀書"
         day = rb.ScheduleDay(1, SEVEN_PERIODS, long_items)
         img = rb.render_board_image(
-            display, day, "今日課表", self.now_1559, weather=self.weather, status=self.status,
+            display, day, "今日事", self.now_1559, weather=self.weather, status=self.status,
             schedule_weekday=1, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
         self.assertEqual(img.size, (1024, 758))
@@ -1004,7 +1092,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(img.size, (1024, 758))
                 self.assertEqual(img.mode, "L")
             stdout = buf.getvalue()
-            self.assertIn("今日課表", stdout)
+            self.assertIn("今日事", stdout)
             self.assertIn("rotate=90 left_margin=20", stdout)
             self.assertIn("battery=88%", stdout)
 

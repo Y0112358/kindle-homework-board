@@ -237,6 +237,65 @@
     .sched-form .field { margin-top: 12px; }
     .sched-form .btn { margin-top: 2px; }
 
+    /* ---------- Task toolbar / batch / inline edit ---------- */
+    .list-toolbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; margin: 14px 4px 6px;
+    }
+    .list-heading { font-size: 13px; font-weight: 800; color: var(--muted); letter-spacing: .04em; }
+    .btn-sm { min-height: 36px; padding: 0 12px; font-size: 13px; border-radius: 999px; }
+    .btn-ghost { background: #fff; border: 1.5px solid #cbd5e1; color: #334155; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .task-item { cursor: default; }
+    body.batch-mode .task-item { cursor: pointer; }
+    .task-item.selected { outline: 2px solid var(--primary); background: #eef5fb; }
+    .task-edit { padding: 12px; margin-bottom: 8px; border: 1.5px solid var(--primary); }
+    .task-edit .date-row { margin-bottom: 10px; }
+    .task-edit .row-2 { margin-bottom: 0; }
+    .task-edit .row-2 > .field { flex: 0 0 108px; }
+    .task-edit .field { margin-bottom: 10px; }
+    .edit-actions { display: flex; gap: 8px; margin-top: 2px; }
+    .edit-actions .btn { flex: 1 1 auto; }
+    .batch-bar {
+      position: fixed; left: 50%; transform: translateX(-50%);
+      bottom: calc(64px + env(safe-area-inset-bottom));
+      width: min(100% - 24px, 616px); z-index: 45;
+      background: #fff; border: 1.5px solid #cbd5e1; border-radius: 14px;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, .18);
+      padding: 8px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    .batch-bar .batch-count { font-size: 13px; font-weight: 800; margin-right: auto; }
+    .batch-bar .btn { min-height: 38px; padding: 0 10px; font-size: 13px; border-radius: 999px; }
+    body.batch-mode .sync-bar { display: none; }
+    body.batch-mode main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+
+    /* ---------- Weekly schedule grid ---------- */
+    .week-card { padding: 12px 10px 14px; }
+    .week-title { font-size: 16px; font-weight: 800; margin: 0 4px 2px; }
+    .week-hint { font-size: 12.5px; color: var(--muted); margin: 0 4px 10px; line-height: 1.5; }
+    .week-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+    .week-table { border-collapse: separate; border-spacing: 4px; min-width: 440px; width: 100%; }
+    .week-table th { font-size: 12.5px; color: var(--muted); font-weight: 800; padding: 4px 2px; white-space: nowrap; }
+    .week-table th.day-col { min-width: 76px; }
+    .week-table th.today { color: var(--primary); text-decoration: underline; }
+    .week-table td { padding: 0; }
+    .week-table .period-no { font-size: 12px; color: var(--muted); font-weight: 700; text-align: center; width: 26px; }
+    .week-table input.week-period {
+      width: 100%; min-width: 76px; height: 38px; padding: 4px 6px;
+      border: 1.5px solid var(--line); border-radius: 8px;
+      font-size: 14px; text-align: center; background: #fff;
+    }
+    .week-table textarea.week-items {
+      width: 100%; min-width: 76px; height: 54px; padding: 5px 6px;
+      border: 1.5px solid var(--line); border-radius: 8px;
+      font-size: 13px; line-height: 1.35; resize: vertical;
+    }
+    .week-table input.week-period:focus, .week-table textarea.week-items:focus {
+      outline: 2px solid var(--primary); border-color: var(--primary);
+    }
+    .week-table th.items-label { text-align: right; font-size: 12px; white-space: nowrap; padding-right: 4px; }
+    .week-actions { margin-top: 12px; }
+
     /* ---------- Bottom tab bar ---------- */
     .tabbar {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
@@ -289,7 +348,7 @@
   <div id="app" class="app hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="topbar-title" id="topbar-title">今日作業</div>
+        <div class="topbar-title" id="topbar-title">待辦事項</div>
         <div class="topbar-date" id="today-label">—</div>
       </div>
       <div class="topbar-right">
@@ -338,6 +397,11 @@
           <button type="submit" id="add-submit" class="btn btn-primary btn-block">＋ 新增任務</button>
         </form>
 
+        <div class="list-toolbar">
+          <span class="list-heading">待辦清單</span>
+          <button type="button" id="batch-toggle" class="btn btn-ghost btn-sm" aria-pressed="false">☑ 批次選取</button>
+        </div>
+
         <div id="task-list" class="task-list" aria-live="polite"></div>
 
         <div class="sync-bar card" id="sync-bar">
@@ -351,7 +415,7 @@
 
       <!-- ---------- Tab 2: Weekly schedule ---------- -->
       <section id="view-schedule" class="view hidden">
-        <p class="section-hint">點選星期卡片即可編輯。節次以「/」分隔（最多 7 節），必帶物品以頓號或逗號分隔。</p>
+        <p class="section-hint">同一份課表每週重複使用。直接填寫每天 1～7 節的科目（空白表示沒課）與必帶物品，完成後按「儲存整週課表」；手機可左右滑動表格。</p>
         <div id="schedule-list"></div>
       </section>
     </main>
@@ -359,13 +423,21 @@
     <nav class="tabbar" aria-label="主要分頁">
       <button type="button" class="tab active" id="tab-tasks" data-tab="tasks" aria-current="page">
         <span class="tab-icon" aria-hidden="true">☑</span>
-        <span>今日作業</span>
+        <span>待辦事項</span>
       </button>
       <button type="button" class="tab" id="tab-schedule" data-tab="schedule">
         <span class="tab-icon" aria-hidden="true">🗓</span>
-        <span>週課表編輯</span>
+        <span>課表（今日事）</span>
       </button>
     </nav>
+
+    <div id="batch-bar" class="batch-bar hidden" role="region" aria-label="批次操作">
+      <span class="batch-count" id="batch-count">已選取 0 項</span>
+      <button type="button" id="batch-done" class="btn btn-primary">完成</button>
+      <button type="button" id="batch-undone" class="btn btn-ghost">取消完成</button>
+      <button type="button" id="batch-delete" class="btn btn-danger">刪除</button>
+      <button type="button" id="batch-cancel" class="btn btn-ghost">結束</button>
+    </div>
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
@@ -388,9 +460,12 @@
         tasks: [],
         schedule: [],
         selectedQuick: 'today', // today | tomorrow | daily | custom
+        editingId: '',
+        batchMode: false,
+        selected: {},
         lastSyncAt: 0,
         syncTimer: null,
-        busy: { add: false, sync: false }
+        busy: { add: false, sync: false, batch: false, schedule: false }
       };
 
       function $(id) { return document.getElementById(id); }
@@ -405,6 +480,9 @@
         taskDate: $('task-date'), taskCategory: $('task-category'), taskNote: $('task-note'),
         taskText: $('task-text'), addSubmit: $('add-submit'),
         taskList: $('task-list'), syncBtn: $('sync-btn'), syncMeta: $('sync-meta'),
+        batchToggle: $('batch-toggle'), batchBar: $('batch-bar'), batchCount: $('batch-count'),
+        batchDone: $('batch-done'), batchUndone: $('batch-undone'),
+        batchDelete: $('batch-delete'), batchCancel: $('batch-cancel'),
         scheduleList: $('schedule-list'),
         tabTasks: $('tab-tasks'), tabSchedule: $('tab-schedule'),
         viewTasks: $('view-tasks'), viewSchedule: $('view-schedule'),
@@ -580,10 +658,17 @@
           state.today = data.today || '';
           state.tasks = data.tasks || [];
           state.schedule = data.schedule || [];
+          var alive = {};
+          state.tasks.forEach(function (t) { alive[t.id] = true; });
+          Object.keys(state.selected).forEach(function (id) {
+            if (!alive[id]) delete state.selected[id];
+          });
+          if (state.editingId && !alive[state.editingId]) state.editingId = '';
           syncDateInput();
           renderHeader();
           renderTasks();
           renderSchedule();
+          updateBatchUI();
           updateSyncUI();
           if (state.lastSyncAt && Date.now() - state.lastSyncAt < SYNC_COOLDOWN_MS) {
             startSyncCountdown();
@@ -712,7 +797,89 @@
         });
       });
 
-      /* ---------------- task list ---------------- */
+      /* ---------------- task list / edit / batch ---------------- */
+      function selectedTaskIds() {
+        return Object.keys(state.selected).filter(function (id) { return state.selected[id]; });
+      }
+
+      function updateBatchUI() {
+        var active = !!state.batchMode;
+        document.body.classList.toggle('batch-mode', active);
+        els.batchBar.classList.toggle('hidden', !active);
+        els.batchToggle.classList.toggle('active', active);
+        els.batchToggle.setAttribute('aria-pressed', active ? 'true' : 'false');
+        els.batchToggle.textContent = active ? '結束批次選取' : '☑ 批次選取';
+        var n = selectedTaskIds().length;
+        els.batchCount.textContent = '已選取 ' + n + ' 項';
+        [els.batchDone, els.batchUndone, els.batchDelete].forEach(function (btn) {
+          btn.disabled = n === 0 || !!state.busy.batch;
+        });
+        els.batchCancel.disabled = !!state.busy.batch;
+      }
+
+      function toggleSelectTask(t) {
+        if (state.busy.batch) return;
+        if (state.selected[t.id]) delete state.selected[t.id];
+        else state.selected[t.id] = true;
+        renderTasks();
+        updateBatchUI();
+      }
+
+      function exitBatchMode() {
+        state.batchMode = false;
+        state.selected = {};
+        state.busy.batch = false;
+        renderTasks();
+        updateBatchUI();
+      }
+
+      function runBatch(kind) {
+        if (state.busy.batch) return;
+        var ids = selectedTaskIds();
+        if (!ids.length) {
+          toast('請先點選要處理的任務', true);
+          return;
+        }
+        var byId = {};
+        state.tasks.forEach(function (t) { byId[t.id] = t; });
+        var targets = ids.map(function (id) { return byId[id]; })
+          .filter(function (t) { return !!t; });
+        if (kind === 'delete') {
+          if (!window.confirm('確定要刪除選取的 ' + targets.length + ' 項任務嗎？')) return;
+        } else {
+          var want = kind === 'done';
+          targets = targets.filter(function (t) { return t.done !== want; });
+          if (!targets.length) {
+            toast('所選任務已經都是' + (want ? '完成' : '未完成') + '狀態');
+            return;
+          }
+        }
+        if (!targets.length) return;
+
+        state.busy.batch = true;
+        updateBatchUI();
+        var calls = targets.map(function (t) {
+          if (kind === 'delete') return api('deleteTask', t.id);
+          return api('toggleTask', t.id, kind === 'done');
+        });
+        Promise.all(calls).then(function () {
+          var msg;
+          if (kind === 'delete') msg = '已刪除 ' + targets.length + ' 項任務';
+          else if (kind === 'done') msg = '已完成 ' + targets.length + ' 項任務';
+          else msg = '已取消完成 ' + targets.length + ' 項任務';
+          state.busy.batch = false;
+          state.batchMode = false;
+          state.selected = {};
+          toast(msg);
+          return loadBoardData();
+        }).catch(function (err) {
+          state.busy.batch = false;
+          updateBatchUI();
+          if (!isUnauthorized(err.message)) toast(err.message || '批次操作失敗', true);
+          return loadBoardData();
+        });
+      }
+
       function renderTasks() {
         var list = els.taskList;
         list.textContent = '';
@@ -764,25 +931,38 @@
             if (g.key === 'upcoming' && a.date !== b.date) return a.date < b.date ? -1 : 1;
             return 0;
           });
-          sorted.forEach(function (t) { list.appendChild(buildTaskItem(t)); });
+          sorted.forEach(function (t) {
+            if (state.editingId === t.id) list.appendChild(buildTaskEditItem(t));
+            else list.appendChild(buildTaskItem(t));
+          });
         });
       }
 
       function buildTaskItem(t) {
+        var selected = !!state.selected[t.id];
         var item = document.createElement('div');
-        item.className = 'task-item' + (t.done ? ' done' : '');
+        item.className = 'task-item' + (t.done ? ' done' : '') + (selected ? ' selected' : '');
         item.dataset.id = t.id;
 
         var check = document.createElement('button');
         check.type = 'button';
         check.className = 'task-check';
         check.setAttribute('role', 'checkbox');
-        check.setAttribute('aria-checked', t.done ? 'true' : 'false');
-        check.setAttribute('aria-label', (t.done ? '標記為未完成：' : '標記為已完成：') + t.task);
+        if (state.batchMode) {
+          check.setAttribute('aria-checked', selected ? 'true' : 'false');
+          check.setAttribute('aria-label', (selected ? '取消選取：' : '選取任務：') + t.task);
+          check.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            toggleSelectTask(t);
+          });
+        } else {
+          check.setAttribute('aria-checked', t.done ? 'true' : 'false');
+          check.setAttribute('aria-label', (t.done ? '標記為未完成：' : '標記為已完成：') + t.task);
+          check.addEventListener('click', function () { onToggleTask(t); });
+        }
         var box = document.createElement('span');
         box.className = 'box';
         check.appendChild(box);
-        check.addEventListener('click', function () { onToggleTask(t); });
         item.appendChild(check);
 
         var body = document.createElement('div');
@@ -817,15 +997,215 @@
         if (meta.childNodes.length) body.appendChild(meta);
         item.appendChild(body);
 
-        var del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'task-del';
-        del.setAttribute('aria-label', '刪除任務：' + t.task);
-        del.textContent = '✕';
-        del.addEventListener('click', function () { onDeleteTask(t); });
-        item.appendChild(del);
+        if (!state.batchMode) {
+          var edit = document.createElement('button');
+          edit.type = 'button';
+          edit.className = 'task-del task-edit-btn';
+          edit.setAttribute('aria-label', '編輯任務：' + t.task);
+          edit.textContent = '✎';
+          edit.addEventListener('click', function () { startEditTask(t.id); });
+          item.appendChild(edit);
+
+          var del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'task-del';
+          del.setAttribute('aria-label', '刪除任務：' + t.task);
+          del.textContent = '✕';
+          del.addEventListener('click', function () { onDeleteTask(t); });
+          item.appendChild(del);
+        } else {
+          item.addEventListener('click', function (ev) {
+            if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+            toggleSelectTask(t);
+          });
+        }
 
         return item;
+      }
+
+      function startEditTask(id) {
+        if (state.batchMode) return;
+        state.editingId = id;
+        renderTasks();
+        var form = els.taskList.querySelector('form.task-edit');
+        if (form) {
+          var ta = form.querySelector('textarea');
+          if (ta) { try { ta.focus(); } catch (e) { /* ignore */ } }
+        }
+      }
+
+      function cancelEditTask() {
+        state.editingId = '';
+        renderTasks();
+      }
+
+      function buildTaskEditItem(t) {
+        var form = document.createElement('form');
+        form.className = 'card task-edit';
+        form.autocomplete = 'off';
+        form.dataset.id = t.id;
+
+        var tomorrow = state.today ? addDays(state.today, 1) : '';
+        var quick = t.date === 'DAILY' ? 'daily' : (t.date === state.today ? 'today' : (t.date === tomorrow ? 'tomorrow' : 'custom'));
+
+        var dateRow = document.createElement('div');
+        dateRow.className = 'date-row';
+        var pillGroup = document.createElement('div');
+        pillGroup.className = 'pill-group';
+        var pills = {};
+        [['today', '今天'], ['tomorrow', '明天'], ['daily', '每日例行']].forEach(function (pair) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'pill';
+          btn.textContent = pair[1];
+          pills[pair[0]] = btn;
+          pillGroup.appendChild(btn);
+        });
+        var dateInput = document.createElement('input');
+        dateInput.type = 'date';
+        dateInput.className = 'date-input';
+        dateInput.value = quick === 'daily' ? (state.today || '') : (t.date || state.today || '');
+        dateRow.appendChild(pillGroup);
+        dateRow.appendChild(dateInput);
+        form.appendChild(dateRow);
+
+        var row2 = document.createElement('div');
+        row2.className = 'row-2';
+
+        var catField = document.createElement('label');
+        catField.className = 'field';
+        var catLabel = document.createElement('span');
+        catLabel.className = 'field-label';
+        catLabel.textContent = '科目';
+        var catSelect = document.createElement('select');
+        CATEGORIES.forEach(function (c) {
+          var opt = document.createElement('option');
+          opt.value = c;
+          opt.textContent = c;
+          catSelect.appendChild(opt);
+        });
+        catSelect.value = CATEGORIES.indexOf(t.category) !== -1 ? t.category : '其他';
+        catField.appendChild(catLabel);
+        catField.appendChild(catSelect);
+
+        var noteField = document.createElement('label');
+        noteField.className = 'field field-grow';
+        var noteLabel = document.createElement('span');
+        noteLabel.className = 'field-label';
+        noteLabel.textContent = '備註（選填）';
+        var noteInput = document.createElement('input');
+        noteInput.type = 'text';
+        noteInput.maxLength = 200;
+        noteInput.placeholder = '例如：需簽名、20min';
+        noteInput.value = t.note || '';
+        noteField.appendChild(noteLabel);
+        noteField.appendChild(noteInput);
+
+        row2.appendChild(catField);
+        row2.appendChild(noteField);
+        form.appendChild(row2);
+
+        var textField = document.createElement('label');
+        textField.className = 'field';
+        var textLabel = document.createElement('span');
+        textLabel.className = 'field-label';
+        textLabel.textContent = '任務內容';
+        var textArea = document.createElement('textarea');
+        textArea.rows = 2;
+        textArea.maxLength = 500;
+        textArea.required = true;
+        textArea.value = t.task || '';
+        textField.appendChild(textLabel);
+        textField.appendChild(textArea);
+        form.appendChild(textField);
+
+        var actions = document.createElement('div');
+        actions.className = 'edit-actions';
+        var saveBtn = document.createElement('button');
+        saveBtn.type = 'submit';
+        saveBtn.className = 'btn btn-primary';
+        saveBtn.textContent = '儲存變更';
+        var cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-ghost';
+        cancelBtn.textContent = '取消';
+        cancelBtn.addEventListener('click', cancelEditTask);
+        actions.appendChild(saveBtn);
+        actions.appendChild(cancelBtn);
+        form.appendChild(actions);
+
+        function paintQuick() {
+          Object.keys(pills).forEach(function (k) {
+            var on = k === quick;
+            pills[k].classList.toggle('active', on);
+            pills[k].setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+          dateInput.disabled = quick === 'daily';
+          if (quick === 'daily') {
+            dateInput.value = state.today || '';
+            if (catSelect.value !== '例行') catSelect.value = '例行';
+          }
+        }
+        Object.keys(pills).forEach(function (k) {
+          pills[k].addEventListener('click', function () {
+            var wasDaily = quick === 'daily';
+            quick = k;
+            if (k === 'today' && state.today) dateInput.value = state.today;
+            if (k === 'tomorrow' && tomorrow) dateInput.value = tomorrow;
+            if (wasDaily && k !== 'daily' && catSelect.value === '例行') {
+              var last = storageGet(LAST_CATEGORY_KEY);
+              catSelect.value = (last && CATEGORIES.indexOf(last) !== -1 && last !== '例行') ? last : '其他';
+            }
+            paintQuick();
+          });
+        });
+        dateInput.addEventListener('change', function () {
+          quick = 'custom';
+          paintQuick();
+        });
+        paintQuick();
+
+        form.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var task = textArea.value.trim();
+          if (!task) {
+            toast('請輸入任務內容', true);
+            try { textArea.focus(); } catch (e) { /* ignore */ }
+            return;
+          }
+          var dateValue;
+          if (quick === 'daily') {
+            dateValue = 'DAILY';
+          } else {
+            dateValue = dateInput.value || state.today;
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
+              toast('請選擇有效日期', true);
+              return;
+            }
+          }
+          var payload = {
+            date: dateValue,
+            category: catSelect.value,
+            task: task,
+            note: noteInput.value.trim()
+          };
+          saveBtn.disabled = true;
+          cancelBtn.disabled = true;
+          saveBtn.textContent = '儲存中…';
+          api('updateTask', t.id, payload).then(function () {
+            state.editingId = '';
+            if (payload.category !== '例行') storageSet(LAST_CATEGORY_KEY, payload.category);
+            toast('已更新任務');
+            return loadBoardData();
+          }).catch(function (err) {
+            saveBtn.disabled = false;
+            cancelBtn.disabled = false;
+            saveBtn.textContent = '儲存變更';
+            if (!isUnauthorized(err.message)) toast(err.message || '更新失敗', true);
+          });
+        });
+
+        return form;
       }
 
       // Optimistic UI：先切換畫面狀態，再呼叫後端；失敗時還原
@@ -865,108 +1245,182 @@
         });
       }
 
-      /* ---------------- schedule editor ---------------- */
-      function scheduleSummaryText(s) {
-        var periods = (s.periods || '').split(/[\/／]/).map(function (x) { return x.trim(); })
+      els.batchToggle.addEventListener('click', function () {
+        if (state.busy.batch) return;
+        state.batchMode = !state.batchMode;
+        state.selected = {};
+        state.editingId = '';
+        renderTasks();
+        updateBatchUI();
+      });
+      els.batchCancel.addEventListener('click', function () {
+        if (!state.busy.batch) exitBatchMode();
+      });
+      els.batchDone.addEventListener('click', function () { runBatch('done'); });
+      els.batchUndone.addEventListener('click', function () { runBatch('undone'); });
+      els.batchDelete.addEventListener('click', function () { runBatch('delete'); });
+
+      /* ---------------- weekly schedule editor ---------------- */
+      var WEEK_DAYS = [1, 2, 3, 4, 5];
+      var WEEK_PERIODS = 7;
+
+      function schedulePeriodsArray(s) {
+        return String((s && s.periods) || '').split(/[\/／]/)
+          .map(function (x) { return x.trim(); })
           .filter(function (x) { return x.length > 0; });
-        var a = periods.length ? (periods.length + ' 節：' + periods.join('、')) : '尚未設定節次';
-        var b = s.items ? ('必帶：' + s.items) : '無特別攜帶物品';
-        return a + ' ・ ' + b;
       }
 
       function renderSchedule() {
         var container = els.scheduleList;
-        var openDays = {};
-        Array.prototype.forEach.call(container.querySelectorAll('details.sched-card'), function (d) {
-          if (d.open) openDays[d.dataset.weekday] = true;
-        });
         container.textContent = '';
 
-        state.schedule.forEach(function (s) {
-          var card = document.createElement('details');
-          card.className = 'sched-card';
-          card.dataset.weekday = String(s.weekday);
-          if (openDays[s.weekday]) card.open = true;
-
-          var summary = document.createElement('summary');
-          var titleWrap = document.createElement('div');
-          titleWrap.className = 'sched-title-wrap';
-          var titleEl = document.createElement('div');
-          titleEl.className = 'sched-title';
-          titleEl.textContent = WEEKDAY_NAMES[s.weekday] || ('週' + s.weekday);
-          var subEl = document.createElement('div');
-          subEl.className = 'sched-sub';
-          subEl.textContent = scheduleSummaryText(s);
-          titleWrap.appendChild(titleEl);
-          titleWrap.appendChild(subEl);
-          var chev = document.createElement('span');
-          chev.className = 'chev';
-          chev.setAttribute('aria-hidden', 'true');
-          chev.textContent = '›';
-          summary.appendChild(titleWrap);
-          summary.appendChild(chev);
-          card.appendChild(summary);
-
-          var form = document.createElement('form');
-          form.className = 'sched-form';
-          form.autocomplete = 'off';
-
-          var f1 = document.createElement('label');
-          f1.className = 'field';
-          var l1 = document.createElement('span');
-          l1.className = 'field-label';
-          l1.textContent = '節次（以「/」分隔，最多 7 節）';
-          var ta1 = document.createElement('textarea');
-          ta1.rows = 2;
-          ta1.maxLength = 300;
-          ta1.placeholder = '國語/數學/英語/自然/體育/社團/自習';
-          ta1.value = s.periods || '';
-          f1.appendChild(l1);
-          f1.appendChild(ta1);
-          form.appendChild(f1);
-
-          var f2 = document.createElement('label');
-          f2.className = 'field';
-          var l2 = document.createElement('span');
-          l2.className = 'field-label';
-          l2.textContent = '必帶物品';
-          var ta2 = document.createElement('textarea');
-          ta2.rows = 2;
-          ta2.maxLength = 300;
-          ta2.placeholder = '例如：運動服、水壺、直笛';
-          ta2.value = s.items || '';
-          f2.appendChild(l2);
-          f2.appendChild(ta2);
-          form.appendChild(f2);
-
-          var saveBtn = document.createElement('button');
-          saveBtn.type = 'submit';
-          saveBtn.className = 'btn btn-primary btn-block';
-          saveBtn.textContent = '儲存 ' + (WEEKDAY_NAMES[s.weekday] || '') + ' 課表';
-          form.appendChild(saveBtn);
-
-          form.addEventListener('submit', function (ev) {
-            ev.preventDefault();
-            if (saveBtn.disabled) return;
-            var periods = ta1.value.trim();
-            var items = ta2.value.trim();
-            saveBtn.disabled = true;
-            saveBtn.textContent = '儲存中…';
-            api('updateSchedule', s.weekday, periods, items).then(function (saved) {
-              s.periods = saved.periods;
-              s.items = saved.items;
-              subEl.textContent = scheduleSummaryText(s);
-              toast((WEEKDAY_NAMES[s.weekday] || '') + ' 課表已儲存');
-            }).catch(function (err) {
-              if (!isUnauthorized(err.message)) toast(err.message || '儲存失敗', true);
-            }).then(function () {
-              saveBtn.disabled = false;
-              saveBtn.textContent = '儲存 ' + (WEEKDAY_NAMES[s.weekday] || '') + ' 課表';
-            });
-          });
-          card.appendChild(form);
-          container.appendChild(card);
+        var byWd = {};
+        (state.schedule || []).forEach(function (s) {
+          var wd = Number(s.weekday);
+          if (wd >= 1 && wd <= 5) byWd[wd] = s;
         });
+
+        var todayWd = 0;
+        if (state.today) {
+          var td = parseYMD(state.today);
+          if (td) todayWd = td.getUTCDay();
+        }
+
+        var card = document.createElement('div');
+        card.className = 'card week-card';
+
+        var title = document.createElement('div');
+        title.className = 'week-title';
+        title.textContent = '每週課表（每週重複）';
+        card.appendChild(title);
+
+        var hint = document.createElement('div');
+        hint.className = 'week-hint';
+        hint.textContent = '每格填一節科目，空白代表沒課；填好後按下方按鈕一次儲存整週（手機可左右滑動表格）。';
+        card.appendChild(hint);
+
+        var scroll = document.createElement('div');
+        scroll.className = 'week-scroll';
+        var table = document.createElement('table');
+        table.className = 'week-table';
+
+        var thead = document.createElement('thead');
+        var hr = document.createElement('tr');
+        var corner = document.createElement('th');
+        corner.textContent = '節';
+        hr.appendChild(corner);
+        WEEK_DAYS.forEach(function (wd) {
+          var th = document.createElement('th');
+          th.className = 'day-col' + (wd === todayWd ? ' today' : '');
+          th.textContent = (WEEKDAY_NAMES[wd] || ('週' + wd)) + (wd === todayWd ? '・今天' : '');
+          hr.appendChild(th);
+        });
+        thead.appendChild(hr);
+        table.appendChild(thead);
+
+        var tbody = document.createElement('tbody');
+        var inputs = {};
+        var itemsInputs = {};
+        WEEK_DAYS.forEach(function (wd) { inputs[wd] = []; });
+
+        for (var p = 0; p < WEEK_PERIODS; p++) {
+          var tr = document.createElement('tr');
+          var pth = document.createElement('th');
+          pth.className = 'period-no';
+          pth.textContent = String(p + 1);
+          tr.appendChild(pth);
+          WEEK_DAYS.forEach(function (wd) {
+            var td = document.createElement('td');
+            var inp = document.createElement('input');
+            inp.type = 'text';
+            inp.className = 'week-period';
+            inp.maxLength = 30;
+            inp.setAttribute('aria-label', (WEEKDAY_NAMES[wd] || '') + ' 第 ' + (p + 1) + ' 節');
+            var arr = schedulePeriodsArray(byWd[wd]);
+            inp.value = arr[p] || '';
+            if (p === 0) inp.placeholder = '科目';
+            td.appendChild(inp);
+            tr.appendChild(td);
+            inputs[wd].push(inp);
+          });
+          tbody.appendChild(tr);
+        }
+
+        var itemsTr = document.createElement('tr');
+        var itemsTh = document.createElement('th');
+        itemsTh.className = 'items-label';
+        itemsTh.textContent = '必帶物品';
+        itemsTr.appendChild(itemsTh);
+        WEEK_DAYS.forEach(function (wd) {
+          var td = document.createElement('td');
+          var ta = document.createElement('textarea');
+          ta.className = 'week-items';
+          ta.rows = 2;
+          ta.maxLength = 300;
+          ta.placeholder = '無';
+          ta.setAttribute('aria-label', (WEEKDAY_NAMES[wd] || '') + ' 必帶物品');
+          ta.value = (byWd[wd] && byWd[wd].items) || '';
+          td.appendChild(ta);
+          itemsTr.appendChild(td);
+          itemsInputs[wd] = ta;
+        });
+        tbody.appendChild(itemsTr);
+        table.appendChild(tbody);
+        scroll.appendChild(table);
+        card.appendChild(scroll);
+
+        var actions = document.createElement('div');
+        actions.className = 'week-actions';
+        var saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn btn-primary btn-block';
+        saveBtn.textContent = '儲存整週課表';
+        actions.appendChild(saveBtn);
+        card.appendChild(actions);
+
+        saveBtn.addEventListener('click', function () {
+          if (state.busy.schedule) return;
+          var rows = WEEK_DAYS.map(function (wd) {
+            var periods = inputs[wd].map(function (inp) { return inp.value.trim(); })
+              .filter(function (x) { return x.length > 0; })
+              .join('/');
+            var items = itemsInputs[wd].value.replace(/\s+/g, ' ').trim();
+            return { weekday: wd, periods: periods, items: items };
+          });
+          var changed = rows.some(function (r) {
+            var orig = byWd[r.weekday] || { periods: '', items: '' };
+            return String(orig.periods || '') !== r.periods || String(orig.items || '') !== r.items;
+          });
+          if (!changed) {
+            toast('課表沒有變更');
+            return;
+          }
+          state.busy.schedule = true;
+          saveBtn.disabled = true;
+          saveBtn.textContent = '儲存中…';
+          api('updateScheduleWeek', rows).then(function (saved) {
+            var savedMap = {};
+            (saved || []).forEach(function (s) {
+              var wd = Number(s.weekday);
+              savedMap[wd] = { weekday: wd, periods: s.periods || '', items: s.items || '' };
+            });
+            state.schedule = WEEK_DAYS.map(function (wd) {
+              if (savedMap[wd]) return savedMap[wd];
+              var old = byWd[wd] || {};
+              return { weekday: wd, periods: old.periods || '', items: old.items || '' };
+            });
+            toast('整週課表已儲存');
+            state.busy.schedule = false;
+            renderSchedule();
+          }).catch(function (err) {
+            state.busy.schedule = false;
+            saveBtn.disabled = false;
+            saveBtn.textContent = '儲存整週課表';
+            if (!isUnauthorized(err.message)) toast(err.message || '儲存失敗', true);
+          });
+        });
+
+        container.appendChild(card);
       }
 
       /* ---------------- sync to board ---------------- */
@@ -1027,6 +1481,10 @@
       /* ---------------- tabs ---------------- */
       function switchTab(tab) {
         var isTasks = tab === 'tasks';
+        if (!isTasks) {
+          if (state.batchMode) exitBatchMode();
+          if (state.editingId) { state.editingId = ''; renderTasks(); }
+        }
         els.viewTasks.classList.toggle('hidden', !isTasks);
         els.viewSchedule.classList.toggle('hidden', isTasks);
         els.tabTasks.classList.toggle('active', isTasks);
@@ -1038,7 +1496,7 @@
           els.tabSchedule.setAttribute('aria-current', 'page');
           els.tabTasks.removeAttribute('aria-current');
         }
-        els.topbarTitle.textContent = isTasks ? '今日作業' : '週課表編輯';
+        els.topbarTitle.textContent = isTasks ? '待辦事項' : '課表（今日事）';
         window.scrollTo(0, 0);
       }
       els.tabTasks.addEventListener('click', function () { switchTab('tasks'); });
