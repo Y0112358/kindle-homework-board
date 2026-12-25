@@ -106,14 +106,9 @@
   <!-- 左欄上下分隔虛線 -->
   <line x1="{{ lx }}" y1="344" x2="{{ lr }}" y2="344" stroke="#666666" stroke-width="1.5" stroke-dasharray="5 5" />
 
-  <!-- 左下：待辦事項（精簡任務列；進度條） -->
+  <!-- 左下：待辦事項（精簡任務列） -->
   <g class="font-sans">
-    <text x="{{ lx }}" y="{{ s.title_y }}" font-size="{{ s.title_font }}" class="bold" fill="#000000">{{ s.left_title }}</text>
-    <text x="{{ lr }}" y="{{ progress_text_y }}" font-size="16" class="bold" fill="#222222" text-anchor="end">已完成 {{ t.done }} / {{ t.total }}</text>
-    <rect x="{{ lr - 160 }}" y="{{ progress_bar_y }}" width="160" height="10" rx="5" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
-    {% if t.progress_fill_w > 0 %}
-    <rect x="{{ lr - 160 }}" y="{{ progress_bar_y }}" width="{{ t.progress_fill_w }}" height="10" rx="{{ t.progress_fill_rx }}" fill="#000000" />
-    {% endif %}
+    <text x="{{ lx }}" y="{{ s.title_y }}" font-size="{{ s.left_title_font }}" class="bold" fill="#000000">{{ s.left_title }}</text>
 
     {% for row in t.rows %}
     <g transform="translate({{ lx }}, {{ row.y0 }})">
@@ -166,6 +161,11 @@
     {% if s.badge_text %}
     <rect x="{{ s.right_badge_x }}" y="{{ s.right_badge_y }}" width="56" height="28" rx="6" fill="#000000" />
     <text x="{{ s.right_badge_text_x }}" y="{{ s.right_badge_text_y }}" font-size="{{ s.badge_font }}" class="bold" fill="#FFFFFF" text-anchor="middle">{{ s.badge_text }}</text>
+    {% endif %}
+    <text x="{{ rr }}" y="{{ s.progress_text_y }}" font-size="{{ s.progress_text_font }}" class="bold" fill="#222222" text-anchor="end">已完成 {{ s.progress_done }} / {{ s.progress_total }}</text>
+    <rect x="{{ rr - s.progress_bar_w }}" y="{{ s.progress_bar_y }}" width="{{ s.progress_bar_w }}" height="{{ s.progress_bar_h }}" rx="5" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
+    {% if s.progress_fill_w > 0 %}
+    <rect x="{{ rr - s.progress_bar_w }}" y="{{ s.progress_bar_y }}" width="{{ s.progress_fill_w }}" height="{{ s.progress_bar_h }}" rx="{{ s.progress_fill_rx }}" fill="#000000" />
     {% endif %}
 
     {% if s.agenda.has_items %}

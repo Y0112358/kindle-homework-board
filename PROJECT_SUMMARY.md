@@ -687,3 +687,20 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 內部文字位置：單行 `label_y=636`、`line_y=665`、空框 `empty_y=661`；兩行時改用 `ITEMS_FONT_TWO_LINES=22`、`label_y=635`、`line_ys=[662,684]` 以確保不碰框底（`ITEMS_BOX_H`、`ITEMS_BOX_SHIFT_DOWN` 測試已更新）。
 - 最終預覽：`dist/agenda_versions/final_mon_preview.png`（週一 7 項、放寬＋虛線、全部已完成灰階）、`final_sat_preview.png`（週六 5 項）、`final_long_items_preview.png`（長必帶物品兩行縮字檢查）。
 - 測試 **100 項 Python 全部通過**；更新 README 版面說明，commit／push 並重新 dispatch workflow 更新線上 `board.png`（GAS 無變更）。
+
+### 8.13 v2.4.4 右欄標題放大 2 級、待辦完成度移除、行程完成度移到右欄標題後方（2026-12-26 凌晨）
+
+使用者要求：
+1. 放大「今日行程」字型大小 2 級；
+2. 取消「待辦事項」後面的完成度；
+3. 在「今日行程」後方加入今日行程的完成度。
+
+**看板渲染（`renderer/render_board.py`、`renderer/templates/board.svg.j2`）**
+- 新增 `TASKS_TITLE_FONT = 30`；`SCHED_TITLE_FONT` 由 30 改為 **34**（放大 2 級＝+4px，仿先前「放大一級」的級距）；`_build_schedule_context` 同時輸出 `title_font=34` 與 `left_title_font=30`，模板左欄改用 `s.left_title_font`，因此只有右欄「今日行程／明日行程／下週一行程」變大，左欄「待辦事項」維持 30。星期徽章 x 依新標題寬度重算（margin 20 今日行程：434+4×34+12=582）。
+- 移除左欄待辦完成度：模板刪掉待辦標題右側的 `已完成 {{ t.done }} / {{ t.total }}` 文字、160×10 進度條外框與填色；`_build_tasks_context` 仍保留內部統計欄位供測試/其他用途，但不再繪出。任務列位置不變（y394 起）。
+- 右欄新增行程完成度（`SCHED_PROGRESS_TEXT_FONT=16`、`SCHED_PROGRESS_TEXT_Y=50`、`SCHED_PROGRESS_BAR_Y=56`、`SCHED_PROGRESS_BAR_W=160`、`SCHED_PROGRESS_BAR_H=10`）：
+  - 由 `parse_agenda_items()` 的 `AgendaItem.done` 計算 `progress_done` / `progress_total`（所有行程項目，含溢位收合者）；`progress_fill_w = round(160 × done / total)`（total=0 時 0）、圓角 `min(5, fill_w/2)`。
+  - 模板於右欄標題列右對齊 `rr`：`已完成 X / Y` 16 Bold（fill `#222222`，基線 y=50）＋進度條外框（x=rr-160、y=56、160×10、rx=5、白底黑框 2px）＋黑色填色（>0 才畫）。垂直位置與舊左欄完成度相對標題基線的關係一致；與徽章/標題不重疊（例如 margin40 badge 結束 ~650、進度條起點 834）。
+- 測試更新／新增：`test_right_title_and_badge_x_follow_title_width`（34px、badge x 582、SVG 字串）、`test_schedule_fonts_enlarged_one_level`（右標題 34、左標題 30）、`test_overdue_and_done_rows_formatting`（左欄不再有 已完成 1/3、右欄無行程顯示 0/0）、新增 `test_schedule_progress_after_title_and_tasks_progress_removed`（2/4 → 填色 80、SVG 文字/座標/填色條、空行程 0/0）；**101 項 Python 全部通過**。
+- 預覽：`dist/agenda_versions/final2_mon_preview.png`（週一 7/7 全滿）、`final2_sat_preview.png`（週六 0/5 空條）、`final2_mixed_preview.png`（混合 4/7 半滿，確認進度條填色與灰/黑勾選對應）。
+- 更新 README 版面說明，commit／push 並重新 dispatch workflow 更新線上 `board.png`（GAS 無變更）。

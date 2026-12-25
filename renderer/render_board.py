@@ -84,12 +84,19 @@ WEATHER_ADVICE_FONT = 20
 WEATHER_PILL_W, WEATHER_PILL_H = 204, 40
 
 # ---- 行程區（v2.3：左欄下方，日期移到左欄上方；無節次） ----
-SCHED_TITLE_FONT = 30
+SCHED_TITLE_FONT = 34  # 右欄「今日行程」原 30 放大 2 級（+4px）
+TASKS_TITLE_FONT = 30  # 左欄「待辦事項」維持 30
 SCHED_BADGE_FONT = 18
 SCHED_TITLE_Y = 380
 SCHED_BADGE_TOP = 358
 SCHED_BADGE_TEXT_Y = 378
 LEFT_DIVIDER_Y = 344
+# 右欄「今日行程」標題後方的完成度（文字＋進度條，右對齊 rr）
+SCHED_PROGRESS_TEXT_FONT = 16
+SCHED_PROGRESS_TEXT_Y = 50
+SCHED_PROGRESS_BAR_Y = 56
+SCHED_PROGRESS_BAR_W = 160
+SCHED_PROGRESS_BAR_H = 10
 # 右欄「今日行程」清單（y 96~578，寬 rw；無項目符號、已完成灰階、續行對齊時間後方）
 RIGHT_AGENDA_TOP = 96
 RIGHT_AGENDA_BOTTOM = 580
@@ -1340,6 +1347,12 @@ class BoardRenderer:
         title = (title or "今日行程").strip()
         agenda_items = parse_agenda_items(day.periods if day else "")
         agenda = self._plan_agenda(agenda_items)
+        progress_total = len(agenda_items)
+        progress_done = sum(1 for item in agenda_items if item.done)
+        progress_fill_w = (
+            _round(SCHED_PROGRESS_BAR_W * progress_done / progress_total) if progress_total else 0
+        )
+        progress_fill_rx = min(5.0, progress_fill_w / 2.0) if progress_fill_w > 0 else 0
 
         target_weekday: Optional[int] = None
         if weekday in WEEKDAY_NAMES:
@@ -1374,6 +1387,7 @@ class BoardRenderer:
             "title": title,                 # 今日行程／明日行程／下週一行程（顯示在右欄標題）
             "left_title": "待辦事項",       # 左欄下方標題（依使用者指定與附圖對調）
             "title_font": SCHED_TITLE_FONT,
+            "left_title_font": TASKS_TITLE_FONT,
             "badge_font": SCHED_BADGE_FONT,
             "title_x": self.lx,
             "title_y": SCHED_TITLE_Y,
@@ -1382,6 +1396,15 @@ class BoardRenderer:
             "right_badge_y": 42,
             "right_badge_text_x": right_badge_x + 28,
             "right_badge_text_y": 62,
+            "progress_text_font": SCHED_PROGRESS_TEXT_FONT,
+            "progress_text_y": SCHED_PROGRESS_TEXT_Y,
+            "progress_bar_y": SCHED_PROGRESS_BAR_Y,
+            "progress_bar_w": SCHED_PROGRESS_BAR_W,
+            "progress_bar_h": SCHED_PROGRESS_BAR_H,
+            "progress_done": progress_done,
+            "progress_total": progress_total,
+            "progress_fill_w": progress_fill_w,
+            "progress_fill_rx": progress_fill_rx,
             "agenda": agenda,
             "items_box": {
                 "has_items": has_items,

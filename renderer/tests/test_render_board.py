@@ -696,14 +696,14 @@ class SchedulePanelTests(unittest.TestCase):
         ctx_today = self.renderer._build_schedule_context(day, "今日行程", 1)
         ctx_next = self.renderer._build_schedule_context(day, "下週一行程", 1)
         self.assertGreater(ctx_next["right_badge_x"], ctx_today["right_badge_x"])
-        # 標題字型 30px、rx=434（margin 20）：434 + 4*30 + 12 = 566
-        self.assertEqual(ctx_today["right_badge_x"], 566)
+        # 右欄標題字型 34px（原 30 放大 2 級）、rx=434（margin 20）：434 + 4*34 + 12 = 582
+        self.assertEqual(ctx_today["right_badge_x"], 582)
         svg = self.renderer.build_svg(
             [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
         )
         self.assertIn('x="44" y="380" font-size="30" class="bold" fill="#000000">待辦事項<', svg)
-        self.assertIn('x="434" y="64" font-size="30" class="bold" fill="#000000">今日行程<', svg)
-        self.assertIn('x="566" y="42" width="56" height="28" rx="6" fill="#000000"', svg)
+        self.assertIn('x="434" y="64" font-size="34" class="bold" fill="#000000">今日行程<', svg)
+        self.assertIn('x="582" y="42" width="56" height="28" rx="6" fill="#000000"', svg)
 
     def test_weekday_badge_supports_saturday_and_sunday(self):
         ctx6 = self.renderer._build_schedule_context(rb.ScheduleDay(6, "家族活動", ""), "今日行程", 6)
@@ -760,9 +760,40 @@ class SchedulePanelTests(unittest.TestCase):
 
     def test_schedule_fonts_enlarged_one_level(self):
         ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, "鋼琴課", "運動服"), "今日行程", 1)
-        self.assertEqual(ctx["title_font"], 30)
+        self.assertEqual(ctx["title_font"], 34)       # 右欄標題再放大 2 級
+        self.assertEqual(ctx["left_title_font"], 30)  # 左欄待辦事項維持 30
         self.assertEqual(ctx["badge_font"], 18)
         self.assertEqual(ctx["agenda"]["font"], 36)  # 單項行程在寬右欄用最大字級
+
+    def test_schedule_progress_after_title_and_tasks_progress_removed(self):
+        day = rb.ScheduleDay(1, "✓ 09:00 a\n09:00 b\n✓ 13:30 c\n09:00 d", "")
+        ctx = self.renderer._build_schedule_context(day, "今日行程", 1)
+        self.assertEqual((ctx["progress_done"], ctx["progress_total"]), (2, 4))
+        self.assertEqual(ctx["progress_fill_w"], 80)  # 160 * 2/4
+        self.assertEqual(ctx["progress_fill_rx"], 5.0)
+        self.assertEqual((ctx["progress_text_y"], ctx["progress_bar_y"]), (50, 56))
+        self.assertEqual((ctx["progress_bar_w"], ctx["progress_bar_h"]), (160, 10))
+
+        # 待辦完成度不再顯示於左欄；右欄顯示行程完成度
+        tasks = [
+            _make_display("A", order=0),
+            _make_display("B", order=1),
+            _make_display("C", done=True, order=2),
+        ]
+        now = datetime(2026, 12, 21, 9, 0, tzinfo=TZ)
+        svg = self.renderer.build_svg(tasks, day, "今日行程", now, schedule_weekday=1)
+        self.assertIn("已完成 2 / 4", svg)
+        self.assertNotIn("已完成 1 / 3", svg)
+        self.assertIn('x="994" y="50" font-size="16" class="bold" fill="#222222" text-anchor="end">已完成 2 / 4<', svg)
+        self.assertIn('x="834" y="56" width="160" height="10" rx="5" fill="#FFFFFF" stroke="#000000" stroke-width="2"', svg)
+        self.assertIn('x="834" y="56" width="80" height="10" rx="5.0" fill="#000000"', svg)
+
+        # 沒有行程時顯示 0 / 0、進度條不填色
+        empty = self.renderer._build_schedule_context(rb.ScheduleDay(1, "", ""), "今日行程", 1)
+        self.assertEqual((empty["progress_done"], empty["progress_total"]), (0, 0))
+        self.assertEqual(empty["progress_fill_w"], 0)
+        svg_empty = self.renderer.build_svg([], rb.ScheduleDay(1, "", ""), "今日行程", now, schedule_weekday=1)
+        self.assertIn("已完成 0 / 0", svg_empty)
         box = ctx["items_box"]
         self.assertEqual((box["label_font"], box["content_font"], box["empty_font"]), (18, 26, 24))
 
@@ -949,9 +980,11 @@ class TaskPlanTests(unittest.TestCase):
         self.assertNotIn(">逾期<", svg)
         self.assertNotIn('text-anchor="middle">逾期<', svg)
         self.assertIn('text-decoration="line-through"', svg)
-        self.assertIn("已完成 1 / 3", svg)
-        # 新版右欄標題（30 Bold）與進度條位置；不再顯示「尚有 N 項未完成」副標題
-        self.assertIn('x="446" y="64" font-size="30" class="bold" fill="#000000">今日行程<', svg)
+        # 待辦完成度已移除（左欄不再顯示 已完成 1 / 3）；右欄無行程顯示行程完成度 0 / 0
+        self.assertNotIn("已完成 1 / 3", svg)
+        self.assertIn("已完成 0 / 0", svg)
+        # 右欄標題（34 Bold）與左欄標題（30 Bold）；不再顯示「尚有 N 項未完成」副標題
+        self.assertIn('x="446" y="64" font-size="34" class="bold" fill="#000000">今日行程<', svg)
         self.assertIn('x="64" y="380" font-size="30" class="bold" fill="#000000">待辦事項<', svg)
         self.assertNotIn("項未完成", svg)
 
