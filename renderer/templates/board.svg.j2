@@ -170,11 +170,8 @@
 
     {% if s.agenda.has_items %}
     {% for row in s.agenda.rows %}
-    {% if row.bullet %}
-    <circle cx="{{ s.agenda.bullet_cx }}" cy="{{ row.bullet_cy }}" r="{{ s.agenda.bullet_r }}" fill="#FFFFFF" stroke="#000000" stroke-width="2.5" />
-    {% endif %}
     {% for line in row.lines %}
-    <text x="{{ s.agenda.text_x }}" y="{{ line.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="{% if row.overflow %}#555555{% else %}#000000{% endif %}">{{ line.text }}</text>
+    <text x="{{ line.x }}" y="{{ line.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="{{ row.fill }}">{{ line.text }}</text>
     {% endfor %}
     {% endfor %}
     {% else %}

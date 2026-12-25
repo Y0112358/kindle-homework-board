@@ -502,7 +502,7 @@ class SchedulePanelTests(unittest.TestCase):
     def setUpClass(cls):
         cls.renderer = _renderer(20)
 
-    def test_daily_plan_lines_render_as_bullets_without_periods(self):
+    def test_daily_plan_lines_render_without_bullets(self):
         day = rb.ScheduleDay(1, "鋼琴課\n晚上英文課", "運動服、水壺")
         ctx = self.renderer._build_schedule_context(day, "今日行程", 1)
         agenda = ctx["agenda"]
@@ -518,20 +518,46 @@ class SchedulePanelTests(unittest.TestCase):
         b1 = agenda["rows"][1]["lines"][0]["baseline"]
         self.assertEqual(b1 - b0, line_h + gap)
         self.assertEqual(ctx["badge_text"], "週一")
-        # 右欄起點 rx=434（margin 20）：bullet cx=444
-        self.assertEqual(agenda["bullet_cx"], 444)
-        self.assertGreaterEqual(agenda["bullet_r"], 5.0)
-        self.assertTrue(all(row["bullet"] for row in agenda["rows"]))
+        # 右欄起點 rx=434（margin 20）：取消項目符號，文字直接從 rx 開始
+        self.assertEqual(agenda["text_x"], 434)
+        self.assertTrue(all(not row["done"] for row in agenda["rows"]))
+        self.assertTrue(all(line["x"] == 434 for row in agenda["rows"] for line in row["lines"]))
 
         svg = self.renderer.build_svg(
             [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
         )
         self.assertIn(">鋼琴課<", svg)
         self.assertIn(">晚上英文課<", svg)
-        # 空心圓項目符號
-        self.assertIn('fill="#FFFFFF" stroke="#000000" stroke-width="2.5"', svg)
+        # 不再有空心圓項目符號
+        self.assertNotIn("<circle", svg)
         # 不再有節次數字徽章（#E8E8E8 底色）
         self.assertNotIn("#E8E8E8", svg)
+
+    def test_completed_agenda_items_are_gray_and_marker_stripped(self):
+        parsed = rb.parse_agenda_items("✓ 09:00 liberead\n09:00 未完成\n[完成] 13:30 鋼琴課")
+        self.assertEqual(
+            [(i.text, i.done) for i in parsed],
+            [("09:00 liberead", True), ("09:00 未完成", False), ("13:30 鋼琴課", True)],
+        )
+        day = rb.ScheduleDay(1, "✓ 09:00 liberead\n09:00 未完成\n✓ 13:30 鋼琴課", "")
+        ctx = self.renderer._build_schedule_context(day, "今日行程", 1)
+        agenda = ctx["agenda"]
+        self.assertEqual([row["done"] for row in agenda["rows"]], [True, False, True])
+        self.assertEqual(
+            [row["fill"] for row in agenda["rows"]],
+            [rb.AGENDA_DONE_FILL, rb.AGENDA_UNDONE_FILL, rb.AGENDA_DONE_FILL],
+        )
+        self.assertEqual(
+            [[line["text"] for line in row["lines"]] for row in agenda["rows"]],
+            [["09:00 liberead"], ["09:00 未完成"], ["13:30 鋼琴課"]],
+        )
+        svg = self.renderer.build_svg(
+            [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
+        )
+        self.assertNotIn("✓", svg)
+        self.assertIn('fill="#777777">09:00 liberead<', svg)
+        self.assertIn('fill="#000000">09:00 未完成<', svg)
+        self.assertIn('fill="#777777">13:30 鋼琴課<', svg)
 
     def test_agenda_fits_and_overflow(self):
         for n in range(1, 8):
@@ -553,7 +579,9 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertEqual(len(agenda10["rows"]), 7)
         self.assertEqual([r["overflow"] for r in agenda10["rows"]], [False] * 6 + [True])
         self.assertEqual([l["text"] for l in agenda10["rows"][-1]["lines"]], ["...尚有 4 項"])
-        self.assertFalse(agenda10["rows"][-1]["bullet"])
+        self.assertTrue(agenda10["rows"][-1]["overflow"])
+        self.assertFalse(agenda10["rows"][-1]["done"])
+        self.assertEqual(agenda10["rows"][-1]["fill"], "#555555")
         last10 = agenda10["rows"][-1]["lines"][-1]["baseline"]
         self.assertLess(last10 + 4, rb.RIGHT_AGENDA_BOTTOM + 2)
         self.assertLess(last10 + 4, rb.ITEMS_BOX_TOP)
@@ -580,17 +608,42 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertEqual(len(agenda["rows"]), 7)
         self.assertGreaterEqual(agenda["font"], 28)  # 右欄寬，仍可用大字
         font = self.renderer._font("medium", agenda["font"])
-        max_w = self.renderer.rw - rb.AGENDA_TEXT_OFFSET - 4
+        max_w = self.renderer.rw - 4
         for orig, row in zip(lines, agenda["rows"]):
             self.assertLessEqual(len(row["lines"]), 2)
+            indent = font.getlength(orig[:orig.index(" ") + 1])
+            self.assertEqual(row["lines"][0]["x"], self.renderer.rx)
+            if len(row["lines"]) > 1:
+                self.assertAlmostEqual(row["lines"][1]["x"], self.renderer.rx + indent, places=3)
             joined = ""
             for line in row["lines"]:
-                self.assertLessEqual(font.getlength(line["text"]), max_w + 0.01)
+                self.assertLessEqual(line["x"] + font.getlength(line["text"]), self.renderer.rx + max_w + 0.01)
                 self.assertFalse(line["text"].endswith("…"))
                 joined += line["text"]
             self.assertEqual(joined.replace(" ", ""), orig.replace(" ", ""))
         last = agenda["rows"][-1]["lines"][-1]["baseline"]
         self.assertLess(last + 4, rb.ITEMS_BOX_TOP)
+
+    def test_timed_item_wrapped_second_line_aligns_after_time(self):
+        day = rb.ScheduleDay(1, "12:00 貓貓班(作業小考思考題紙本)", "")
+        ctx = self.renderer._build_schedule_context(day, "今日行程", 1)
+        agenda = ctx["agenda"]
+        row = agenda["rows"][0]
+        self.assertEqual(len(row["lines"]), 2)
+        font = self.renderer._font("medium", agenda["font"])
+        indent = font.getlength("12:00 ")
+        first, second = row["lines"]
+        self.assertEqual(first["x"], self.renderer.rx)
+        self.assertTrue(first["text"].startswith("12:00 "))
+        self.assertFalse(second["text"].startswith("12:00"))
+        self.assertAlmostEqual(second["x"], self.renderer.rx + indent, places=3)
+        max_w = self.renderer.rw - 4
+        self.assertLessEqual(font.getlength(first["text"]), max_w + 0.01)
+        self.assertLessEqual(second["x"] + font.getlength(second["text"]), self.renderer.rx + max_w + 0.01)
+        svg = self.renderer.build_svg(
+            [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
+        )
+        self.assertIn(f'x="{second["x"]}"', svg)
 
     def test_long_activity_truncated_when_even_min_font_overflow_wraps(self):
         long_item = "非常非常非常長的行程名稱" * 4
@@ -599,8 +652,8 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[-1].endswith("…"))
         font = self.renderer._font("medium", ctx["agenda"]["font"])
-        for text in lines:
-            self.assertLessEqual(font.getlength(text), self.renderer.rw - rb.AGENDA_TEXT_OFFSET - 4 + 0.01)
+        for line in ctx["agenda"]["rows"][0]["lines"]:
+            self.assertLessEqual(line["x"] + font.getlength(line["text"]), self.renderer.rx + self.renderer.rw - 4 + 0.01)
 
     def test_empty_agenda_shows_placeholder(self):
         day = rb.ScheduleDay(1, "", "")

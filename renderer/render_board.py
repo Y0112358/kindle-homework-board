@@ -90,12 +90,13 @@ SCHED_TITLE_Y = 380
 SCHED_BADGE_TOP = 358
 SCHED_BADGE_TEXT_Y = 378
 LEFT_DIVIDER_Y = 344
-# 右欄「今日行程」清單（y 96~578，寬 rw）
+# 右欄「今日行程」清單（y 96~578，寬 rw；無項目符號、已完成灰階、續行對齊時間後方）
 RIGHT_AGENDA_TOP = 96
 RIGHT_AGENDA_BOTTOM = 580
-AGENDA_TEXT_OFFSET = 28
 AGENDA_MAX_FONT = 36
 AGENDA_MIN_FONT = 18
+AGENDA_DONE_FILL = "#777777"
+AGENDA_UNDONE_FILL = "#000000"
 ITEMS_BOX_TOP, ITEMS_BOX_H = 592, 96
 ITEMS_LABEL_FONT = 18
 ITEMS_FONT = 26
@@ -206,6 +207,14 @@ class ScheduleDay:
     weekday: int
     periods: str
     items: str
+
+
+@dataclass(frozen=True)
+class AgendaItem:
+    """右欄行程清單的一項（DayPilot 同步時已完成項目前有「✓ 」標記）。"""
+
+    text: str
+    done: bool = False
 
 
 @dataclass(frozen=True)
@@ -392,6 +401,35 @@ def split_daily_plan(raw: str) -> list[str]:
         if text:
             lines.append(text)
     return lines
+
+
+_AGENDA_DONE_RE = re.compile(r"^(?:✓|✔|\[完成\])\s*")
+_AGENDA_TIME_RE = re.compile(r"^(\d{1,2}:\d{2})[ \t]+(.+)$")
+
+
+def parse_agenda_line(raw: object) -> Optional[AgendaItem]:
+    """解析單行程文字：開頭的「✓ 」代表已完成並從顯示文字移除。"""
+    text = " ".join(str(raw if raw is not None else "").replace("\u3000", " ").split())
+    if not text:
+        return None
+    done = False
+    m = _AGENDA_DONE_RE.match(text)
+    if m:
+        done = True
+        text = text[m.end():].strip()
+        if not text:
+            return None
+    return AgendaItem(text=text, done=done)
+
+
+def parse_agenda_items(raw: str) -> list[AgendaItem]:
+    """把每日行程文字轉成 AgendaItem 清單（保留完成狀態）。"""
+    items: list[AgendaItem] = []
+    for line in (raw or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        item = parse_agenda_line(line)
+        if item is not None:
+            items.append(item)
+    return items
 
 
 # ---------------------------------------------------------------------------
@@ -722,6 +760,40 @@ def truncate_to_width(text: str, font: ImageFont.FreeTypeFont, max_width: float,
     if font.getlength(text) <= max_width:
         return text
     return _fit_with_ellipsis(text, font, max_width, ellipsis=ellipsis)
+
+
+def _wrap_agenda_item(
+    text: str, font: ImageFont.FreeTypeFont, max_width: float, max_lines: int
+) -> list[tuple[str, float]]:
+    """行程項目斷行，回傳 [(行文字, x 位移)]。
+
+    以「HH:mm 」開頭的項目，續行位移到時間（含空白）之後，讓第二行與第一行的
+    任務文字起點對齊；沒有時間前綴的項目續行不縮排。
+    """
+    if max_lines <= 0:
+        return []
+    m = _AGENDA_TIME_RE.match(text)
+    if not m:
+        return [(line, 0.0) for line in wrap_text(text, font, max_width, max_lines)]
+    prefix = m.group(1) + " "
+    body = m.group(2).strip()
+    indent = font.getlength(prefix)
+    body_w = max_width - indent
+    if body_w < 24:
+        return [(line, 0.0) for line in wrap_text(text, font, max_width, max_lines)]
+    body_lines = _wrap_all_lines(body, font, body_w)
+    if len(body_lines) > max_lines:
+        body_lines = body_lines[:max_lines]
+        body_lines[-1] = _fit_with_ellipsis(body_lines[-1], font, body_w)
+    if not body_lines:
+        body_lines = [""]
+    lines: list[tuple[str, float]] = []
+    for idx, line in enumerate(body_lines):
+        if idx == 0:
+            lines.append((prefix + line, 0.0))
+        else:
+            lines.append((line, indent))
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -1083,16 +1155,25 @@ class BoardRenderer:
             "pill_h": WEATHER_PILL_H,
         }
 
-    def _plan_agenda(self, items: Sequence[str]) -> dict:
+    def _plan_agenda(self, items: Sequence[Union[AgendaItem, str]]) -> dict:
         """右欄「今日行程」清單：在 y 96~578、寬 rw 的空間中自動選最大字級、
-        長行可折 2 行；超過 7 項顯示前 6 項＋「...尚有 N 項」。"""
-        text_x = self.rx + AGENDA_TEXT_OFFSET
-        bullet_cx = self.rx + 10
+        長行可折 2 行（續行對齊時間後方）；超過 7 項顯示前 6 項＋「...尚有 N 項」。
+        無項目符號；已完成（AgendaItem.done）以灰階顯示，未完成全黑。"""
+        text_x = self.rx
+        normalized: list[AgendaItem] = []
+        for it in items:
+            if isinstance(it, AgendaItem):
+                normalized.append(it)
+            else:
+                parsed = parse_agenda_line(it)
+                if parsed is not None:
+                    normalized.append(parsed)
+        items = normalized
         base = {
             "has_items": bool(items),
             "text_x": text_x,
-            "bullet_cx": bullet_cx,
-            "bullet_r": 5.0,
+            "done_fill": AGENDA_DONE_FILL,
+            "undone_fill": AGENDA_UNDONE_FILL,
             "empty_text": "無行程安排",
             "empty_font": 26,
             "empty_baseline": RIGHT_AGENDA_TOP + 44,
@@ -1106,7 +1187,7 @@ class BoardRenderer:
         visible = n if n <= 7 else 6
         hidden = 0 if n <= 7 else n - 6
         show = list(items[:visible])
-        max_w = max(60, self.rw - AGENDA_TEXT_OFFSET - 4)
+        max_w = max(60, self.rw - 4)
         height = RIGHT_AGENDA_BOTTOM - RIGHT_AGENDA_TOP
 
         chosen = None
@@ -1114,9 +1195,9 @@ class BoardRenderer:
             font = self._font("medium", font_size)
             line_h = max(18, _round(font_size * 1.16))
             gap = max(4, _round(font_size * 0.22))
-            row_lines = [wrap_text(txt, font, max_w, 2) for txt in show]
+            row_lines = [_wrap_agenda_item(it.text, font, max_w, 2) for it in show]
             if hidden:
-                row_lines.append([f"...尚有 {hidden} 項"])
+                row_lines.append([(f"...尚有 {hidden} 項", 0.0)])
             total = sum(len(lines) for lines in row_lines) * line_h + gap * (len(row_lines) - 1)
             if total <= height:
                 chosen = (font_size, line_h, gap, row_lines)
@@ -1126,26 +1207,31 @@ class BoardRenderer:
             font_size = AGENDA_MIN_FONT
             font = self._font("medium", font_size)
             line_h, gap = 21, 4
-            row_lines = [wrap_text(txt, font, max_w, 2) for txt in show]
+            row_lines = [_wrap_agenda_item(it.text, font, max_w, 2) for it in show]
             if hidden:
-                row_lines.append([f"...尚有 {hidden} 項"])
+                row_lines.append([(f"...尚有 {hidden} 項", 0.0)])
             chosen = (font_size, line_h, gap, row_lines)
 
         font_size, line_h, gap, row_lines = chosen
         rows = []
         y = RIGHT_AGENDA_TOP
         baseline_offset = _round(line_h * 0.78)
-        bullet_offset = _round(line_h * 0.5)
         for idx, lines in enumerate(row_lines):
             is_overflow = hidden > 0 and idx == len(row_lines) - 1
+            done = False if is_overflow else show[idx].done
+            fill = "#555555" if is_overflow else (AGENDA_DONE_FILL if done else AGENDA_UNDONE_FILL)
             rows.append(
                 {
                     "overflow": is_overflow,
-                    "bullet": not is_overflow,
-                    "bullet_cy": y + bullet_offset,
+                    "done": done,
+                    "fill": fill,
                     "lines": [
-                        {"text": line, "baseline": y + baseline_offset + j * line_h}
-                        for j, line in enumerate(lines)
+                        {
+                            "text": line_text,
+                            "x": text_x + x_offset,
+                            "baseline": y + baseline_offset + j * line_h,
+                        }
+                        for j, (line_text, x_offset) in enumerate(lines)
                     ],
                 }
             )
@@ -1153,7 +1239,6 @@ class BoardRenderer:
 
         base.update({
             "font": font_size,
-            "bullet_r": max(4.5, round(font_size * 0.16, 1)),
             "rows": rows,
         })
         return base
@@ -1165,7 +1250,7 @@ class BoardRenderer:
         weekday: Optional[int],
     ) -> dict:
         title = (title or "今日行程").strip()
-        agenda_items = split_daily_plan(day.periods if day else "")
+        agenda_items = parse_agenda_items(day.periods if day else "")
         agenda = self._plan_agenda(agenda_items)
 
         target_weekday: Optional[int] = None

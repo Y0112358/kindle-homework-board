@@ -277,13 +277,12 @@
     .day-plan-date { font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
     .day-plan-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
     .day-plan-list li {
-      position: relative; padding-left: 16px;
+      display: flex; align-items: flex-start;
       font-size: 15px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere;
     }
-    .day-plan-list li::before {
-      content: ""; position: absolute; left: 3px; top: 8px;
-      width: 6px; height: 6px; border-radius: 50%; background: var(--primary);
-    }
+    .day-plan-list li .agenda-time { flex: 0 0 auto; white-space: pre; }
+    .day-plan-list li .agenda-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+    .day-plan-list li.done { color: #777777; }
     .day-plan-empty { margin-top: 6px; font-size: 13.5px; color: var(--muted); }
     .day-plan-items {
       margin-top: 8px; padding: 7px 10px; border-radius: 10px;
@@ -321,6 +320,7 @@
     }
     .day-schedule-readonly .day-plan-list { margin: 0; }
     .day-schedule-readonly .day-plan-list li { font-size: 14px; font-weight: 700; }
+    .day-schedule-readonly .day-plan-list li.done { color: #777777; }
     .day-schedule-readonly .day-plan-empty { margin: 0; font-size: 13.5px; }
     .week-actions { margin-top: 12px; }
 
@@ -1336,6 +1336,39 @@
           .filter(function (x) { return x.length > 0; });
       }
 
+      function parseAgendaLine(raw) {
+        var line = String(raw || '').replace(/\u3000/g, ' ').replace(/\s+/g, ' ').trim();
+        var done = false;
+        var mark = line.match(/^(?:✓|✔|\[完成\])\s*/);
+        if (mark) {
+          done = true;
+          line = line.slice(mark[0].length).trim();
+        }
+        var tm = line.match(/^(\d{1,2}:\d{2})\s+(.*)$/);
+        if (tm) return { time: tm[1] + ' ', text: tm[2], done: done };
+        return { time: '', text: line, done: done };
+      }
+
+      function fillAgendaList(ul, lines) {
+        lines.forEach(function (raw) {
+          var item = parseAgendaLine(raw);
+          if (!item.text && !item.time) return;
+          var li = document.createElement('li');
+          if (item.done) li.className = 'done';
+          if (item.time) {
+            var timeEl = document.createElement('span');
+            timeEl.className = 'agenda-time';
+            timeEl.textContent = item.time;
+            li.appendChild(timeEl);
+          }
+          var textEl = document.createElement('span');
+          textEl.className = 'agenda-text';
+          textEl.textContent = item.text;
+          li.appendChild(textEl);
+          ul.appendChild(li);
+        });
+      }
+
       function renderDayPlan() {
         var box = els.dayPlan;
         if (!box) return;
@@ -1369,11 +1402,7 @@
         if (lines.length) {
           var ul = document.createElement('ul');
           ul.className = 'day-plan-list';
-          lines.forEach(function (line) {
-            var li = document.createElement('li');
-            li.textContent = line;
-            ul.appendChild(li);
-          });
+          fillAgendaList(ul, lines);
           box.appendChild(ul);
         } else {
           var empty = document.createElement('div');
@@ -1454,11 +1483,7 @@
           if (lines.length) {
             var ul = document.createElement('ul');
             ul.className = 'day-plan-list';
-            lines.forEach(function (line) {
-              var li = document.createElement('li');
-              li.textContent = line;
-              ul.appendChild(li);
-            });
+            fillAgendaList(ul, lines);
             ro.appendChild(ul);
           } else {
             var empty = document.createElement('div');

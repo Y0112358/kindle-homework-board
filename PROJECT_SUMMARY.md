@@ -614,3 +614,33 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
   - 底部狀態列（來源文字、圖例、Sync、電池）不變；`任務列起點 TASKS_TOP=394`、寬度改 lw，超過 9 筆溢位列 y=394+8×32=650。
   - 測試更新為 **97 項 Python 全部通過**（含新精簡列尺寸/縮放、列高表、右欄議程字級與換行、真實長行程不截斷、標題/徽章位置、21:00 切換只影響左上天氣與右欄、必有物品框位置等）。
   - 預覽：`dist/v24_final_monday.png`（M=40、DayPilot 週一 7 項、5 筆任務）、`dist/v24_final_friday_m20.png`（M=20、週五 4 項）。
+
+### 8.10 v2.4.1 行程完成狀態灰階、取消項目圓點、續行對齊時間（2026-12-25 深夜）
+
+使用者要求：
+1. 檢查行程是否有「完成／未完成」狀態，若有要加進顯示，已完成項目以灰階區分未完成全黑；
+2. 取消行程項目最前方的圓點；
+3. 行程項目第二排（長文字換行）要縮排對齊到時間之後。
+
+**狀態來源與資料格式**
+- DayPilot 的 `dpBuildDesired_()` 原本就為每個任務（包含有 `scheduledTime` 的行程任務）計算 `done`（週期任務看本週 `completedLog`、單次任務看 `isCompleted`），只是 `Schedule.periods` 行文字沒帶狀態。
+- `DayPilotSync.gs` 新增 `DP_DONE_PREFIX_ = '✓ '`：產生行程文字時已完成項目改為 `✓ HH:mm 任務名稱`，未完成維持 `HH:mm 任務名稱`；時間排序仍用獨立 `time` 欄不受影響。`tests/daypilot_sync_test.js` 更新期望值（`✓ 07:30 已完成的週期`），8 項測試全數 PASS。
+- 部署版本 11 後執行 `action=daypilot_sync`，線上 `Schedule.periods` 已寫入標記：週一～週四所有行程皆有 `✓ `（對應 Tasks 已完成 7/6/5/3 筆），週五～週日未完成無標記（`scheduleUpdated=4`）。
+
+**看板渲染（`renderer/render_board.py`、`renderer/templates/board.svg.j2`）**
+- 新增 `AgendaItem(text, done)` 與 `parse_agenda_line()`／`parse_agenda_items()`：解析行程文字時把開頭 `✓ `、`✔ ` 或 `[完成] ` 視為已完成並從顯示文字移除。
+- `_plan_agenda()` 接受 `AgendaItem` 清單：列 `done` 為 True 時使用 `AGENDA_DONE_FILL = "#777777"`，未完成 `#000000`，溢位列維持 `#555555`；模板改為逐行 `line.x`、`row.fill`。
+- 取消圓點：刪除 `AGENDA_TEXT_OFFSET` 與模板 `<circle>`，文字 x 直接等於 `rx`，可用寬度改為 `rw - 4`。
+- 續行對齊：新增 `_wrap_agenda_item()`；以 `^(\d{1,2}:\d{2})[ \t]+(.+)$` 取出 `HH:mm ` 前綴，續行 x 位移 `font.getlength("HH:mm ")`，並以扣除前綴寬度後的 `body_w` 斷行（最多 2 行、超長加「…」）；無時間前綴的項目不縮排。
+- 測試更新／新增：`test_render_board.py` 共 **99 項全部通過**，包含取消圓點、`✓` 解析與灰／黑 fill、續行 x 對齊時間後方、右緣不超出、既有所 overflow／21:00／徽章／必帶物品測試。
+- 以線上 DayPilot 資料產預覽驗證：
+  - 週六（`dist/v241_live_sat_preview.png`，23:30 切「明日行程」）：5 項無圓點，`12:00 貓貓班(作業小考思考題紙本)` 折 2 行且第二行 `本)` 對齊「貓貓班」起點，全黑（皆未完成）。
+  - 週一（`dist/v241_live_mon_preview.png`，`--now 2026-12-21T09:00`）：7 項全部已完成為灰色，較長的兩項折行後第二行對齊時間後方。
+
+**控制網頁（`gas/Index.html`）**
+- CSS 移除 `.day-plan-list li::before` 圓點與左內距；`li` 改為 flex：`.agenda-time`（時間 + 空白，不換行）＋`.agenda-text`（可換行，續行自動對齊文字欄起點）；`li.done` 顏色 `#777777`（週行程唯讀框同樣套用）。
+- JS 新增 `parseAgendaLine()`（去除 `✓ `／`✔ `／`[完成] ` 並拆出 `HH:mm` 前綴）與 `fillAgendaList(ul, lines)`，待辦頁「當日行程」卡片與「每週行程」唯讀清單都改用它；抽出 `<script>` 以 `node --check` 驗證語法 OK。
+
+**部署／文件**
+- `clasp push --force` → 版本 11 → 更新原 deployment；線上 HTML 確認含新 `parseAgendaLine`／`agenda-time` 程式。
+- README 更新 Schedule CSV、網頁介面、DayPilot 規則表與 v2.4 版面說明；commit 後 push 並重新 dispatch workflow 更新線上 `board.png`。

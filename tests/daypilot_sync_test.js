@@ -366,10 +366,10 @@ function testBuildDesired() {
   assert.strictEqual(byId['dp_g_stale_done'].done, false); // 上週的 isCompleted 不可信
   assert.strictEqual(byId['dp_g_unable_stale'].done, false); // 上週殘留的 unable 不算
 
-  // 行程（只含有 scheduledTime 的、依時間排序、每行 HH:mm 名稱）
+  // 行程（只含有 scheduledTime 的、依時間排序、每行 HH:mm 名稱；已完成項目前加「✓ 」）
   assert.strictEqual(desired.schedule[1], '19:00 練鋼琴');
   assert.strictEqual(desired.schedule[2], '');
-  assert.strictEqual(desired.schedule[3], '07:30 已完成的週期\n07:30 早讀英文');
+  assert.strictEqual(desired.schedule[3], '✓ 07:30 已完成的週期\n07:30 早讀英文');
   assert.strictEqual(desired.schedule[4], '18:00 晚飯\n20:00 晚課');
   assert.strictEqual(desired.schedule[5], '19:00 慢跑');
   assert.strictEqual(desired.schedule[6], '');
@@ -473,7 +473,7 @@ function testApplyDesired() {
   assert.strictEqual(ss.rows[1][2], '運動服、水壺');
   assert.strictEqual(ss.rows[2][1], '');
   assert.strictEqual(ss.rows[2][2], '直笛');
-  assert.strictEqual(ss.rows[3][1], '07:30 已完成的週期\n07:30 早讀英文');
+  assert.strictEqual(ss.rows[3][1], '✓ 07:30 已完成的週期\n07:30 早讀英文');
   assert.strictEqual(ss.rows[3][2], '美勞用具');
   assert.strictEqual(ss.rows[4][1], '18:00 晚飯\n20:00 晚課');
   assert.strictEqual(ss.rows[5][1], '19:00 慢跑');
@@ -508,7 +508,7 @@ function testApplyScheduleCreatesMissingWeekday() {
   }
   assert.ok(byWd[1]);
   assert.ok(byWd[3], '缺少的 weekday 3 應新增');
-  assert.strictEqual(byWd[3][1], '07:30 已完成的週期\n07:30 早讀英文');
+  assert.strictEqual(byWd[3][1], '✓ 07:30 已完成的週期\n07:30 早讀英文');
   assert.strictEqual((byWd[3][2] || ''), '');
   assert.ok(!byWd[6], '沒有內容的 weekday 6 不應新增空列');
   assert.strictEqual(stats.scheduleUpdated, 4); // 1,3,4,5 有內容；2,6,7 無內容不建列

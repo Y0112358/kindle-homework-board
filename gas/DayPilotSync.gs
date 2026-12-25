@@ -22,7 +22,7 @@
  *   - 排除 isUnable：週期任務只認「本週」unableLog 的紀錄（跨週殘留的 isUnable
  *     不算——DayPilot 要等下次開啟才會 rollover）；單次任務的 isUnable 是永久的
  *   - Schedule.periods：每個星期幾「有 scheduledTime」的任務，依時間排序，
- *     每行「HH:mm 任務名稱」；items（必帶物品）維持手動內容，不覆寫
+ *     每行「HH:mm 任務名稱」，已完成項目前加「✓ 」；items（必帶物品）維持手動內容，不覆寫
  *   - Tasks：本週七天的任務（date = 本週該星期幾的日期），id = 'dp_' + 任務 id。
  *     只更新／清除 dp_ 列，手動新增的列不動。
  *     分類由 subTag 對應：國語文→國語、英文／第二外語→英語、數學、自然、社會；
@@ -41,6 +41,7 @@ var DP_PROJECT_ID_ = 'daypilot-608e2';
 var DP_TZ_ = 'Asia/Taipei';
 var DP_SCOPE_ = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit';
 var DP_TASK_ID_PREFIX_ = 'dp_';
+var DP_DONE_PREFIX_ = '✓ ';
 var DP_SYNC_HOUR_START_ = 5;   // 台灣時間 05:00 起同步
 var DP_SYNC_HOUR_END_ = 23;    // 到 22:59 為止（06:00 第一次產圖前已有當天資料）
 
@@ -390,7 +391,7 @@ function dpBuildDesired_(save, now) {
       }
 
       var time = dpTimeHm_(m.scheduledTime);
-      if (time) lines.push({ time: time, text: time + ' ' + name, order: i });
+      if (time) lines.push({ time: time, text: (done ? DP_DONE_PREFIX_ : '') + time + ' ' + name, order: i });
 
       var taskId = DP_TASK_ID_PREFIX_ + srcId;
       if (seen[taskId]) continue;

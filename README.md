@@ -142,7 +142,7 @@ DayPilot 狀態：https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action
 DayPilot 同步：https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=daypilot_sync&key=<CSV_TOKEN>
 ```
 
-- `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項；DayPilot 同步時為 `HH:mm 任務名稱`）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
+- `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項；DayPilot 同步時為 `HH:mm 任務名稱`，已完成項目前加 `✓ `）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
 - `action=report`：Kindle 更新腳本每次連網時呼叫（`bat` 為 0～100 整數），GAS 寫入
   `KINDLE_BATTERY` 與 `KINDLE_SYNCED_AT_MS`（伺服器時間），成功回傳純文字 `OK`。
 - `action=status`：回傳 JSON `{"ok":true,"battery":88,"syncedAtMs":1798...}`；尚未回報時兩者為 `null`。
@@ -156,14 +156,14 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
 
 - **待辦事項**：
   - 上方固定顯示所選日期（今天／明天／自訂日期，或「每日例行」時帶入今天）的 **當日行程卡片**：
-    標題如「今日行程（週五）」＋該日期的行程項目（DayPilot 同步後為 `HH:mm 任務名稱`）與必帶物品（唯讀提醒）。
+    標題如「今日行程（週五）」＋該日期的行程項目（DayPilot 同步後為 `HH:mm 任務名稱`，已完成項目以灰階顯示）與必帶物品（唯讀提醒）。
     切換日期膠囊或日期欄位時卡片會同步更新。
   - 快速新增：今天／明天／每日例行日期膠囊、科目下拉、備註、任務內容。
   - 每筆任務右側有 **✎ 編輯**（可修改日期／科目／任務內容／備註，呼叫 `updateTask`）與 **✕ 刪除**；
     勾選左側方框可快速切換完成狀態。
   - **☑ 批次選取**：進入選取模式後點選多筆任務，底部出現「完成／取消完成／刪除／結束」批次操作列（呼叫 `toggleTask` / `deleteTask`）。
 - **每週行程**（週一～週日、無節次；行程以 DayPilot 為主）：
-  - 每天的 **行程** 為唯讀顯示（來自 DayPilot 同步的 `Schedule.periods`，標示「DayPilot 自動同步，唯讀」；無行程時顯示「尚無行程（等待 DayPilot 同步）」）。
+  - 每天的 **行程** 為唯讀顯示（來自 DayPilot 同步的 `Schedule.periods`，標示「DayPilot 自動同步，唯讀」；已完成項目以灰階顯示、無項目符號，長行續行對齊時間後方；無行程時顯示「尚無行程（等待 DayPilot 同步）」）。
   - 每天的 **必帶物品** 仍可編輯（textarea）；今天那列會標示「今天」。按 **儲存整週必帶物品** 一次送出七天 items
     （呼叫 `updateScheduleItemsWeek`，只更新 `items` 欄，**不動 DayPilot 的行程**）。
 
@@ -175,7 +175,7 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
 
 | 看板 | DayPilot 來源 | 規則 |
 | :--- | :--- | :--- |
-| 每週行程（`Schedule.periods`，顯示在看板右欄「今日行程」下方） | 每個星期幾**有提醒時間 `scheduledTime`** 的任務 | 依時間排序，每行 `HH:mm 任務名稱`；**只覆寫 `periods`，`items`（必帶物品）維持手動** |
+| 每週行程（`Schedule.periods`，顯示在看板右欄「今日行程」下方） | 每個星期幾**有提醒時間 `scheduledTime`** 的任務 | 依時間排序，每行 `HH:mm 任務名稱`；已完成項目前加 `✓ `（看板與網頁以灰階顯示）；**只覆寫 `periods`，`items`（必帶物品）維持手動** |
 | 待辦事項（`Tasks`，顯示在看板左欄「待辦事項」下方） | 本週七天的任務 | `id = dp_<DayPilot 任務 id>`、`date = 本週該星期幾`、`note = HH:mm`、`done` 依 DayPilot 完成紀錄；只更新／清除 `dp_` 列，手動新增的列不動 |
 
 - 不上板：系統預設任務（`fromPresetId` 有值）、宣佈「無法完成」的任務、上週以前已完成的單次任務、
@@ -317,8 +317,8 @@ python renderer/render_board.py
 - **右欄：「今日行程」＋星期徽章＋行程清單＋必帶物品**：
   - 右上標題 30 Bold（`今日行程`／`明日行程`／`下週一行程`，21:00 切換：21:00 前今日、21:00 起明日；週日 21:00 後「下週一行程」）
     ＋星期徽章 56×28（18 Bold，支援週一～週日，x 依標題寬度動態定位，y 42–70）。
-  - 行程清單（DayPilot 同步結果，每行 `HH:mm 任務名稱`）：空心圓項目符號＋文字，在 y 96–578、寬 rw 的空間自動選最大字級（36→18px 逐步嘗試），
-    長行可折 2 行（最多 2 行）；1–7 項全部顯示，超過 7 項顯示前 6 項＋灰字 `...尚有 N 項`；無行程顯示「無行程安排」。
+  - 行程清單（DayPilot 同步結果，每行 `HH:mm 任務名稱`）：**無項目符號**，文字直接從標題左緣 `rx` 開始；已完成項目灰階 `#777777`、未完成全黑 `#000000`（資料中的 `✓ ` 標記只用於判斷完成，不會畫出）。
+    在 y 96–578、寬 rw 的空間自動選最大字級（36→18px 逐步嘗試），長行最多折 2 行；有 `HH:mm ` 時間前綴時，續行縮排到時間（含空白）之後，與任務文字起點對齊；1–7 項全部顯示，超過 7 項顯示前 6 項＋灰字 `...尚有 N 項`；無行程顯示「無行程安排」。
   - 必帶物品框（y 592–688、寬 rw）：非空為 `#1A1A1A` 底＋「必帶物品提醒」18 `#CCC`＋白 26 Bold 最多 2 行；空為虛線框「無特別攜帶物品」24 Medium。
 - **底部狀態列**：左側 `Open-Meteo · Google Sheets` 15 Regular `#666`；右側依序為
   **圖例**「□待辦 ■逾期 ♡例行 ☑完成」（向量符號＋15 Medium，置於 Sync 前方）、`Sync: MM/DD HH:MM` 18 Medium、
