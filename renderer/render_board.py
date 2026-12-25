@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""Kindle Paperwhite 1 (758x1024) 每日作業與課表電子紙看板產圖引擎。
+"""Kindle Paperwhite 1 每日作業與課表電子紙看板產圖引擎（橫式黃金比例版面）。
 
-讀取兩份 Google Sheets 發布的 CSV（Tasks / Schedule），輸出 758x1024 的 8-bit 灰階 PNG。
+設計畫布 1024x758（橫式）→ SVG（Jinja2 模板）→ resvg-py 光柵化 → Pillow 轉 8-bit 灰階
+→ 旋轉 90°/270° → 758x1024 的最終 PNG（Kindle `eips -g` 原生直式影格）。
 
 環境變數：
-    TASKS_CSV_URL       Tasks 分頁的 CSV URL（必填；也接受本機檔案路徑，方便測試）
-    SCHEDULE_CSV_URL    Schedule 分頁的 CSV URL（必填；也接受本機檔案路徑）
-    OUTPUT_PATH         輸出 PNG 路徑，預設 dist/board.png
-    FONT_BOLD_PATH      中文粗體字型路徑（建議 NotoSansTC-Bold.ttf / .otf）
-    FONT_REGULAR_PATH   中文一般字型路徑（建議 NotoSansTC-Regular.ttf / .otf）
+    TASKS_CSV_URL            Tasks 分頁的 CSV URL（必填；也接受本機檔案路徑，方便測試）
+    SCHEDULE_CSV_URL         Schedule 分頁的 CSV URL（必填；也接受本機檔案路徑）
+    OUTPUT_PATH              最終 Kindle PNG（758x1024 灰階）輸出路徑，預設 dist/board.png
+    PREVIEW_PATH             （選配）未旋轉預覽圖（1024x758 灰階）輸出路徑
+    WEATHER_JSON_PATH        （選配）weather.py 產出的天氣 JSON；缺少時顯示「尚無天氣資料」
+    KINDLE_STATUS_JSON_PATH  （選配）GAS 回傳的 Kindle 狀態 JSON（電量／同步時間）
+    FONT_BOLD_PATH / FONT_MEDIUM_PATH / FONT_REGULAR_PATH
+                             字型路徑（Noto Sans TC 系列）
+    BOARD_ROTATE             旋轉方向：270（預設，順時針 90°）或 90（逆時針 90°）
+    BOARD_LEFT_MARGIN        最左側預留寬度，預設 40（Kindle 原生狀態列仍啟用時）；
+                             若已停用 framework 狀態列可設 20（規格書預設）
 
 設計原則：
-    * 全程使用 Asia/Taipei 時區。
-    * 影像中不印出腳本執行時間，資料未變時像素完全一致（PNG SHA-256 穩定）。
-    * 主色調僅使用 純黑(0)、深灰(80)、淺灰底(230)、純白(255)。
-    * Footer（y = 976..1024）保持純白，留給 Kindle 端 eips 疊印電量與同步時間。
+    * 全程使用 Asia/Taipei 時區；16:00 切換今日／明日（氣象與課表同步）。
+    * 最終輸出必為 mode="L"（8-bit 灰階、無 alpha）。
+    * 相同輸入（含天氣 JSON、狀態 JSON、時間）產生完全相同的像素。
 """
 
 from __future__ import annotations
@@ -22,18 +28,23 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import json
 import os
 import re
 import sys
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
-from datetime import date, datetime, time
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, time, timezone
 from pathlib import Path
-from typing import Iterable, Optional, Sequence, Union
+from typing import Any, Iterable, Optional, Sequence, Union
 from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageDraw, ImageFont
+import resvg_py
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from PIL import Image, ImageFont
+
+import weather as weather_mod
 
 # ---------------------------------------------------------------------------
 # 基本規格
@@ -41,83 +52,91 @@ from PIL import Image, ImageDraw, ImageFont
 
 TZ_TAIPEI = ZoneInfo("Asia/Taipei")
 
-WIDTH, HEIGHT = 758, 1024
+CANVAS_W, CANVAS_H = 1024, 758  # 橫式設計畫布
+KINDLE_W, KINDLE_H = 758, 1024  # KPW1 eips -g 原生直式輸出
 
-# 頂部預留給 Kindle 原生狀態列的區域（約 20px，與 Header 同為黑底，視覺上連成一條黑色狀態列）。
-# Header 的文字（日期／已完成）從 TOP_MARGIN 以下開始排版，避免被 framework 重繪的狀態列壓到。
-TOP_MARGIN = 20
-HEADER_TOP = 0
-HEADER_BAR_HEIGHT = 84  # 實際承載文字的 Header 高度
-HEADER_BOTTOM = TOP_MARGIN + HEADER_BAR_HEIGHT  # 104
-HEADER_TEXT_CENTER_Y = TOP_MARGIN + HEADER_BAR_HEIGHT // 2  # 62
-TASKS_TOP = HEADER_BOTTOM  # 104
-TASKS_BOTTOM = 650
-SCHEDULE_TOP = 650
-SCHEDULE_BOTTOM = 976
-FOOTER_TOP = 976
+DEFAULT_LEFT_MARGIN = 40  # Kindle 原生狀態列仍啟用時；停用後可設 20（規格書預設）
+DEFAULT_ROTATE = 270  # ROTATE_270 = 順時針 90°：設計畫布左緣 → 直式影像頂端
+SPLIT_RATIO = 0.382  # 黃金比例左欄寬度
+LEFT_PAD = 24
+RIGHT_INNER_PAD = 30
+RIGHT_RIGHT_PAD = 30
+FOOTER_TOP = 712
 
-# 電子紙限定色階（繪製時使用 RGB，最後統一轉 L）
-INK = (0, 0, 0)
-GRAY = (80, 80, 80)
-LIGHT_BG = (230, 230, 230)
-PAPER = (255, 255, 255)
-BLACK = 0
-DARK_GRAY = 80
-LIGHT_GRAY = 230
-WHITE = 255
+# ---- 底部狀態列 ----
+FOOTER_SOURCE_TEXT = "Open-Meteo · Google Sheets"
+FOOTER_SYNC_RIGHT_OFFSET = 134  # Sync 文字右緣 = rr - 134 (860)
+FOOTER_BATTERY_OFFSET = 106  # 電池圖示左緣 = rr - 106 (888)
+BATTERY_INNER_MAX_W = 28
 
-PAD_X = 24
+# ---- 氣象區 ----
+WEATHER_PLACE_FONT = 16
+WEATHER_DESC_FONT = 20
+WEATHER_TEMP_FONT = 44
+WEATHER_TEMP_MIN_FONT = 28
+WEATHER_FEELS_FONT = 16
+WEATHER_POP_FONT = 24
+WEATHER_ADVICE_FONT = 18
+WEATHER_PILL_W, WEATHER_PILL_H = 204, 40
 
-# ---- Header ----
-HEADER_DATE_FONT_SIZE = 38
-HEADER_COUNT_FONT_SIZE = 26
-
-# ---- Tasks ----
-# 2026-12 調整：字型約放大 20%、行高與項目間距加大（電子紙上更好讀）
-TASKS_TOP_PAD = 8
-TASKS_BOTTOM_PAD = 8
-TASK_FONT_SIZE = 34  # 原 28px → +21%
-NOTE_FONT_SIZE = 24  # 原 20px → +20%
-TASK_LINE_H = 46  # 原 34px；34px 字型 + 行距
-NOTE_LINE_H = 34  # 原 22px
-NOTE_INLINE_GAP = 16  # 單行任務把短備註放在右側時的最小間距
-ITEM_GAP = 12  # 原 4px；任務項目之間的間隔
-MAX_TASK_LINES = 2
-CHECKBOX_SIZE = 32  # 原 26px，配合字型放大
-CHECKBOX_BORDER = 3
-TEXT_LEFT = PAD_X + CHECKBOX_SIZE + 14  # 70
-TEXT_RIGHT = WIDTH - PAD_X  # 734
-TEXT_WIDTH = TEXT_RIGHT - TEXT_LEFT  # 664
-MAX_VISIBLE_TASKS = 10
-OVERFLOW_FONT_SIZE = 24
-OVERFLOW_LINE_H = 34
-EMPTY_FONT_SIZE = 28
-
-# ---- Schedule ----
-SCHEDULE_RULE_H = 3
-SCHEDULE_TITLE_FONT_SIZE = 28
-SCHEDULE_TITLE_CENTER_Y = 678
-PERIOD_GRID_TOP = 704
-PERIOD_CELL_H = 50
-PERIOD_CELL_GAP = 10
-PERIOD_ROW2_TOP = PERIOD_GRID_TOP + PERIOD_CELL_H + PERIOD_CELL_GAP  # 764
-PERIOD_FONT_SIZE = 26
-PERIOD_MIN_FONT_SIZE = 16
-PERIOD_CELL_RADIUS = 8
+# ---- 課表區 ----
+SCHED_TITLE_FONT = 26
+SCHED_BADGE_FONT = 16
+SCHED_PERIOD_FONT = 24
+SCHED_NUM_FONT = 18
+SCHED_PERIOD_TOP = 340
+SCHED_PERIOD_ROW_H_WIDE = 42
+SCHED_PERIOD_ROW_H_COMPACT = 34
+ITEMS_BOX_TOP, ITEMS_BOX_H = 592, 96
+ITEMS_LABEL_FONT = 16
+ITEMS_FONT = 22
+ITEMS_EMPTY_FONT = 20
 MAX_PERIODS = 7
-ITEMS_BOX_TOP = 860
-ITEMS_BOX_BOTTOM = 966
-ITEMS_BOX_RADIUS = 10
-ITEMS_PADDING_X = 18
-ITEMS_FONT_SIZE = 26
-ITEMS_LINE_H = 34
-ITEMS_MAX_LINES = 2
+
+# ---- 待辦區 ----
+TASKS_TOP = 168
+TASKS_BOTTOM = 700
+ROWS_HEIGHT = TASKS_BOTTOM - TASKS_TOP  # 532
+DATE_FONT_SIZE = 44
+WEEKDAY_FONT_SIZE = 30
+PROGRESS_BAR_W, PROGRESS_BAR_H = 160, 12
+TODO_TITLE_FONT_SIZE = 24
+TASK_COUNT_FONT_SIZE = 18
+UNDONE_FONT_SIZE = 16
+EMPTY_TASKS_FONT_SIZE = 28
+
+BASE_ROW_H = 76
+MAX_ROWS_SINGLE = 7
+ROW_H_8 = 66  # 8 筆：532 // 8
+ROW_H_9 = 59  # 9 筆：532 // 9
+ROW_H_MANY = 57  # >9 筆：列高 57（縮小 0.75 倍），顯示 8 筆＋溢位列
+VISIBLE_ROWS_MANY = 8
+OVERFLOW_FONT_SIZE = 18
 
 WEEKDAY_CHARS = {1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日"}
 WEEKDAY_NAMES = {1: "週一", 2: "週二", 3: "週三", 4: "週四", 5: "週五"}
 
 DEFAULT_CSV_TIMEOUT = 20.0
 SYNC_CLOCK_TOKEN = "DAILY"
+ELLIPSIS = "…"
+
+_HERE = Path(__file__).resolve().parent
+_FONT_DIR = _HERE / "fonts"
+_TEMPLATE_DIR = _HERE / "templates"
+_TEMPLATE_NAME = "board.svg.j2"
+
+_JINJA_ENV = Environment(
+    loader=FileSystemLoader(str(_TEMPLATE_DIR)),
+    autoescape=select_autoescape(enabled_extensions=("j2", "svg", "xml"), default=True),
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+
+
+def _round(value: float) -> int:
+    """四捨五入（正數；避免 Python round() 的銀行家捨入造成版面差 1px）。"""
+    return int(value + 0.5)
+
 
 # ---------------------------------------------------------------------------
 # 資料模型
@@ -164,20 +183,66 @@ class ScheduleDay:
 
 
 @dataclass(frozen=True)
+class Geometry:
+    """依 LEFT_MARGIN 計算出的版面座標。"""
+
+    left_margin: int
+    split_x: int
+    lx: int
+    lr: int
+    lw: int
+    rx: int
+    rr: int
+    rw: int
+
+
+@dataclass(frozen=True)
+class TaskMetrics:
+    """待辦列的尺寸（依列高比例縮小，供 SVG 模板與測試使用，座標相對列頂端）。"""
+
+    row_h: int
+    scale: float
+    task_font: int
+    note_font: int
+    capsule_font: int
+    checkbox_size: int
+    checkbox_radius: int
+    checkbox_stroke: float
+    check_stroke: float
+    check_path: str
+    cb_top: int
+    capsule_x: int
+    capsule_w: int
+    capsule_h: int
+    capsule_radius: int
+    cap_top: int
+    cap_text_x: float
+    cap_text_y: int
+    task_x: int
+    task_text_y: int
+    note_text_y: int
+    note_gap: int
+    cy: int
+    sep_y: int
+
+
+@dataclass(frozen=True)
 class TaskLayout:
     task: DisplayTask
-    lines: tuple[str, ...]
-    note: Optional[str]
+    text: str  # 實際繪製的單行任務文字（逾期含 [科目] 前綴，已截斷）
+    note: str  # 實際繪製的備註（右對齊，已截斷；空字串表示無）
+    category_label: str  # 科目膠囊文字（逾期為「逾期」）
     y0: int
     y1: int  # exclusive
-    note_inline: bool = False  # True: 備註畫在首行右側；False: 備註畫在任務文字下方
 
 
 @dataclass(frozen=True)
 class TaskPlan:
     layouts: tuple[TaskLayout, ...]
     hidden_count: int
-    overflow_y: Optional[int] = None  # 「...尚有 N 項未顯示」列的頂端 y；沒有隱藏項目時為 None
+    metrics: TaskMetrics
+    overflow_y: Optional[int] = None  # 溢位列頂端 y；沒有隱藏項目時為 None
+    overflow_text: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -365,93 +430,166 @@ def select_tasks(tasks: Iterable[BoardTask], today: date) -> list[DisplayTask]:
 def select_schedule(today: date, now_time: Union[time, datetime]) -> tuple[int, str]:
     """決定看板要顯示哪一天的課表與標題，回傳 (weekday 1..5, 標題字串)。
 
-    * 週一～週五 且 時間 < 16:00 → 今日課表 (週X)
-    * 週一～週四 且 時間 >= 16:00 → 明日課表 (週X)
-    * 週五 >= 16:00、週六全日、週日全日 → 下週一課表
+    * 週一～週五 且 時間 < 16:00 → 今日課表（星期標籤 = 今天）
+    * 週一～週四 且 時間 >= 16:00 → 明日課表（星期標籤 = 明天）
+    * 週五 >= 16:00、週六全日、週日全日 → 下週一課表（星期標籤 = 週一）
     """
     minutes = now_time.hour * 60 + now_time.minute
     wd = today.isoweekday()  # 1=Mon .. 7=Sun
     if 1 <= wd <= 5 and minutes < 16 * 60:
-        return wd, f"今日課表 ({WEEKDAY_NAMES[wd]})"
+        return wd, "今日課表"
     if 1 <= wd <= 4 and minutes >= 16 * 60:
-        return wd + 1, f"明日課表 ({WEEKDAY_NAMES[wd + 1]})"
+        return wd + 1, "明日課表"
     return 1, "下週一課表"
+
+
+# ---------------------------------------------------------------------------
+# 版面座標
+# ---------------------------------------------------------------------------
+
+
+def normalize_left_margin(value: object = None) -> int:
+    """正規化 LEFT_MARGIN（預設 40，可設 0~200 的整數）。"""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return DEFAULT_LEFT_MARGIN
+    try:
+        margin = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"LEFT_MARGIN 必須是整數（收到 {value!r}）") from exc
+    if not 0 <= margin <= 200:
+        raise ValueError(f"LEFT_MARGIN 必須介於 0~200（收到 {margin}）")
+    return margin
+
+
+def normalize_rotate(value: object = None) -> int:
+    """正規化旋轉方向：只接受 90 / 270（預設 270）。"""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return DEFAULT_ROTATE
+    s = str(value).strip().upper().replace("ROTATE_", "")
+    if s in ("90", "270"):
+        return int(s)
+    raise ValueError(f"ROTATE 只接受 90 或 270（收到 {value!r}）")
+
+
+def compute_geometry(left_margin: int) -> Geometry:
+    """依黃金比例計算版面座標（left_margin=20 時與 SPEC 範本完全一致）。"""
+    m = normalize_left_margin(left_margin)
+    split_x = m + _round((CANVAS_W - m) * SPLIT_RATIO)
+    lx = m + LEFT_PAD
+    lr = split_x - LEFT_PAD
+    rx = split_x + RIGHT_INNER_PAD
+    rr = CANVAS_W - RIGHT_RIGHT_PAD
+    return Geometry(
+        left_margin=m,
+        split_x=split_x,
+        lx=lx,
+        lr=lr,
+        lw=lr - lx,
+        rx=rx,
+        rr=rr,
+        rw=rr - rx,
+    )
 
 
 # ---------------------------------------------------------------------------
 # 字型解析
 # ---------------------------------------------------------------------------
 
-_HERE = Path(__file__).resolve().parent
-_FONT_DIR = _HERE / "fonts"
+_FONT_ENV = {
+    "bold": "FONT_BOLD_PATH",
+    "medium": "FONT_MEDIUM_PATH",
+    "regular": "FONT_REGULAR_PATH",
+}
 
 
-def _font_candidates(bold: bool) -> list[str]:
-    names = (
-        ["NotoSansTC-Bold.ttf", "NotoSansTC-Bold.otf"]
-        if bold
-        else ["NotoSansTC-Regular.ttf", "NotoSansTC-Regular.otf"]
-    )
-    cands = [str(_FONT_DIR / n) for n in names]
-    cands.append(str(_FONT_DIR / "NotoSansTC-VF.ttf"))
+def _normalize_weight(weight: object) -> str:
+    if weight is True:
+        return "bold"
+    if weight is False:
+        return "regular"
+    w = str(weight or "regular").strip().lower()
+    return w if w in _FONT_ENV else "regular"
 
+
+def _font_candidates(weight: str) -> list[str]:
+    weight = _normalize_weight(weight)
+    title = {"bold": "Bold", "medium": "Medium", "regular": "Regular"}[weight]
+    cands = [
+        str(_FONT_DIR / f"NotoSansTC-{title}.ttf"),
+        str(_FONT_DIR / f"NotoSansTC-{title}.otf"),
+        str(_FONT_DIR / "NotoSansTC-VF.ttf"),
+    ]
     if os.name == "nt":
         win = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
         cands.append(str(win / "NotoSansTC-VF.ttf"))
-        cands.append(str(win / ("msjhbd.ttc" if bold else "msjh.ttc")))
+        win_fallback = {"bold": "msjhbd.ttc", "medium": "msjh.ttc", "regular": "msjh.ttc"}[weight]
+        cands.append(str(win / win_fallback))
     else:
         cands.extend(
             [
-                "/usr/share/fonts/opentype/noto/"
-                + ("NotoSansCJK-Bold.ttc" if bold else "NotoSansCJK-Regular.ttc"),
-                "/usr/share/fonts/truetype/noto/"
-                + ("NotoSansTC-Bold.ttf" if bold else "NotoSansTC-Regular.ttf"),
-                "/Library/Fonts/"
-                + ("NotoSansTC-Bold.otf" if bold else "NotoSansTC-Regular.otf"),
+                f"/usr/share/fonts/opentype/noto/NotoSansCJK-{title}.ttc",
+                f"/usr/share/fonts/truetype/noto/NotoSansTC-{title}.ttf",
+                f"/Library/Fonts/NotoSansTC-{title}.otf",
                 "/System/Library/Fonts/PingFang.ttc",
             ]
         )
     return cands
 
 
-def load_font_file(path: str, size: int, bold: bool) -> ImageFont.FreeTypeFont:
-    """載入字型；若是可變字型（*-VF.ttf）則切換成 Bold / Regular 實例。"""
+def load_font_file(path: str, size: int, weight: object = "regular") -> ImageFont.FreeTypeFont:
+    """載入字型；若是可變字型（*-VF.ttf）則切換成對應粗細實例。"""
+    weight_s = _normalize_weight(weight)
     font = ImageFont.truetype(path, size)
     stem = Path(path).stem.upper()
     if "VF" in stem:
-        target = "Bold" if bold else "Regular"
+        target = {"bold": "Bold", "medium": "Medium", "regular": "Regular"}[weight_s]
         try:
             names = [n.decode() if isinstance(n, bytes) else n for n in font.get_variation_names()]
             if target not in names:
-                raise OSError(f"可變字型缺少 {target} 實例")
+                if weight_s == "medium" and "Regular" in names:
+                    target = "Regular"
+                else:
+                    raise OSError(f"可變字型缺少 {target} 實例")
             font.set_variation_by_name(target)
         except Exception as exc:  # pragma: no cover - 取決於系統字型
             raise OSError(f"無法設定可變字型粗細 {target}: {path}: {exc}") from exc
     return font
 
 
-def resolve_font_path(bold: bool, override: Optional[str] = None) -> str:
-    """決定字型檔路徑：override → 環境變數 → renderer/fonts → 系統字型。"""
-    env_name = "FONT_BOLD_PATH" if bold else "FONT_REGULAR_PATH"
+def resolve_font_path(weight: object = "regular", override: Optional[str] = None) -> str:
+    """決定字型檔路徑：override → 環境變數 → renderer/fonts → 系統字型。
+
+    medium 找不到時會退回 regular 並在 stderr 警告（不中斷產圖）。
+    """
+    weight_s = _normalize_weight(weight)
+    env_name = _FONT_ENV[weight_s]
     requested = (override or os.environ.get(env_name, "")).strip()
     if requested:
         if not Path(requested).is_file():
             raise FileNotFoundError(f"{env_name} 指定的字型檔不存在：{requested}")
-        load_font_file(requested, 20, bold)  # 驗證可載入
+        load_font_file(requested, 20, weight_s)  # 驗證可載入
         return requested
 
-    for cand in _font_candidates(bold):
+    for cand in _font_candidates(weight_s):
         if not Path(cand).is_file():
             continue
         try:
-            load_font_file(cand, 20, bold)
+            load_font_file(cand, 20, weight_s)
             return cand
         except Exception:
             continue
 
+    if weight_s == "medium":
+        print(
+            "[render_board] 找不到 NotoSansTC-Medium，改用 Regular 字型代替（建議設定 FONT_MEDIUM_PATH）",
+            file=sys.stderr,
+        )
+        reg_override = os.environ.get("FONT_REGULAR_PATH", "").strip() or None
+        return resolve_font_path("regular", reg_override)
+
     raise FileNotFoundError(
-        "找不到中文字型。請設定 FONT_BOLD_PATH / FONT_REGULAR_PATH，"
-        f"或將 NotoSansTC-Bold / NotoSansTC-Regular（.ttf 或 .otf）放入 {_FONT_DIR}"
+        f"找不到中文字型（{weight_s}）。請設定 {env_name}，"
+        f"或將 NotoSansTC-Bold / NotoSansTC-Medium / NotoSansTC-Regular（.ttf 或 .otf）放入 {_FONT_DIR}"
     )
 
 
@@ -460,7 +598,6 @@ def resolve_font_path(bold: bool, override: Optional[str] = None) -> str:
 # ---------------------------------------------------------------------------
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:[._\-/:][A-Za-z0-9]+)*|.", re.S)
-ELLIPSIS = "…"
 
 
 def _wrap_all_lines(text: str, font: ImageFont.FreeTypeFont, max_width: float, initial_prefix: str = "") -> list[str]:
@@ -549,126 +686,503 @@ def truncate_to_width(text: str, font: ImageFont.FreeTypeFont, max_width: float,
 
 
 # ---------------------------------------------------------------------------
+# Kindle 狀態（電量／同步時間）
+# ---------------------------------------------------------------------------
+
+
+def load_status_file(path: Optional[str]) -> Optional[dict]:
+    """讀取 GAS 回傳的 Kindle 狀態 JSON；不存在或解析失敗回 None。"""
+    if not path:
+        return None
+    p = Path(path)
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"[render_board] 無法讀取狀態檔 {path}：{exc}", file=sys.stderr)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _parse_timestamp_value(raw: object) -> Optional[float]:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if value <= 0:
+        return None
+    # GAS Date.now() 是毫秒（約 1.7e12）；也容許秒為單位的數值
+    return value / 1000.0 if value > 1e11 else value
+
+
+def parse_kindle_status(status: Optional[dict]) -> dict:
+    """把狀態 JSON 轉成 footer 需要的欄位；缺失時顯示 --% 與 --/-- --:--。"""
+    battery: Optional[int] = None
+    sync_text = "Sync: --/-- --:--"
+    if isinstance(status, dict):
+        raw_bat = status.get("battery", status.get("bat"))
+        if raw_bat is not None and not isinstance(raw_bat, bool):
+            try:
+                bat = int(round(float(raw_bat)))
+                if 0 <= bat <= 100:
+                    battery = bat
+            except (TypeError, ValueError):
+                battery = None
+
+        seconds = _parse_timestamp_value(status.get("syncedAtMs", status.get("synced_at_ms")))
+        if seconds is not None:
+            try:
+                dt = datetime.fromtimestamp(seconds, tz=timezone.utc).astimezone(TZ_TAIPEI)
+                sync_text = f"Sync: {dt.strftime('%m/%d %H:%M')}"
+            except (OverflowError, OSError, ValueError):
+                sync_text = "Sync: --/-- --:--"
+
+    fill_w = _round(BATTERY_INNER_MAX_W * battery / 100.0) if battery is not None else 0
+    return {
+        "battery": battery,
+        "battery_known": battery is not None,
+        "battery_text": f"{battery}%" if battery is not None else "--%",
+        "battery_fill_w": max(0, min(BATTERY_INNER_MAX_W, fill_w)),
+        "sync_text": sync_text,
+    }
+
+
+# ---------------------------------------------------------------------------
 # 渲染器
 # ---------------------------------------------------------------------------
 
 
 class BoardRenderer:
-    """負責所有繪製邏輯；建構時解析字型，之後可重複使用。"""
+    """負責版面計算與 SVG 產生；建構時解析字型與幾何。"""
 
-    def __init__(self, bold_font_path: Optional[str] = None, regular_font_path: Optional[str] = None) -> None:
-        self.bold_path = resolve_font_path(True, bold_font_path)
-        self.regular_path = resolve_font_path(False, regular_font_path)
-        self._font_cache: dict[tuple[int, bool], ImageFont.FreeTypeFont] = {}
+    def __init__(
+        self,
+        bold_font_path: Optional[str] = None,
+        medium_font_path: Optional[str] = None,
+        regular_font_path: Optional[str] = None,
+        left_margin: Optional[int] = None,
+    ) -> None:
+        self.bold_path = resolve_font_path("bold", bold_font_path)
+        self.regular_path = resolve_font_path("regular", regular_font_path)
+        self.medium_path = resolve_font_path("medium", medium_font_path)
+        self.font_files = list(dict.fromkeys([self.bold_path, self.medium_path, self.regular_path]))
 
-        self.f_header_date = self._font(HEADER_DATE_FONT_SIZE, True)
-        self.f_header_count = self._font(HEADER_COUNT_FONT_SIZE, True)
-        self.f_task = self._font(TASK_FONT_SIZE, True)
-        self.f_note = self._font(NOTE_FONT_SIZE, False)
-        self.f_overflow = self._font(OVERFLOW_FONT_SIZE, False)
-        self.f_empty = self._font(EMPTY_FONT_SIZE, False)
-        self.f_sched_title = self._font(SCHEDULE_TITLE_FONT_SIZE, True)
-        self.f_period = self._font(PERIOD_FONT_SIZE, False)
-        self.f_items = self._font(ITEMS_FONT_SIZE, True)
+        self.left_margin = normalize_left_margin(
+            left_margin if left_margin is not None else os.environ.get("BOARD_LEFT_MARGIN")
+        )
+        g = compute_geometry(self.left_margin)
+        self.geometry = g
+        self.split_x = g.split_x
+        self.lx = g.lx
+        self.lr = g.lr
+        self.lw = g.lw
+        self.rx = g.rx
+        self.rr = g.rr
+        self.rw = g.rw
+
+        self._font_cache: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
 
     # ---- 字型快取 ---------------------------------------------------------
 
-    def _font(self, size: int, bold: bool) -> ImageFont.FreeTypeFont:
-        key = (size, bold)
+    def _font(self, weight: str, size: int) -> ImageFont.FreeTypeFont:
+        weight_s = _normalize_weight(weight)
+        key = (weight_s, int(size))
         if key not in self._font_cache:
-            path = self.bold_path if bold else self.regular_path
-            self._font_cache[key] = load_font_file(path, size, bold)
+            path = {
+                "bold": self.bold_path,
+                "medium": self.medium_path,
+                "regular": self.regular_path,
+            }[weight_s]
+            self._font_cache[key] = load_font_file(path, int(size), weight_s)
         return self._font_cache[key]
 
-    # ---- 任務版面規劃（公開給測試檢查） ----------------------------------
+    def _fit_font(
+        self, weight: str, text: str, max_width: float, start: int, minimum: int, step: int = 2
+    ) -> tuple[ImageFont.FreeTypeFont, int]:
+        size = start
+        font = self._font(weight, size)
+        while size > minimum and font.getlength(text) > max_width:
+            size -= step
+            font = self._font(weight, size)
+        return font, size
+
+    # ---- 待辦列尺寸（公開給測試檢查） ------------------------------------
+
+    @staticmethod
+    def build_metrics(row_h: int) -> TaskMetrics:
+        """依列高（76 → 66/59/57）等比例縮小待辦列所有元件尺寸。"""
+        scale = row_h / BASE_ROW_H
+        cy = _round(28 * scale)
+        cb_size = max(16, _round(28 * scale))
+        cb_stroke = max(2.5, round(3.0 * scale, 1))
+        check_stroke = max(2.5, round(3.5 * scale, 1))
+
+        def p(v: float) -> int:  # 打勾路徑座標（以 28px 方框為基準縮放）
+            return _round(v * cb_size / 28.0)
+
+        check_path = f"M{p(6)},{p(28)} L{p(12)},{p(34)} L{p(22)},{p(22)}"
+
+        task_font = max(18, _round(26 * scale))
+        note_font = max(13, _round(18 * scale))
+        cap_font = max(12, _round(18 * scale))
+        cap_w = max(32, _round(64 * scale))
+        cap_h = max(18, _round(32 * scale))
+        cap_x = _round(44 * scale)
+        cap_r = max(3, _round(6 * scale))
+        task_x = _round(122 * scale)
+
+        return TaskMetrics(
+            row_h=row_h,
+            scale=scale,
+            task_font=task_font,
+            note_font=note_font,
+            capsule_font=cap_font,
+            checkbox_size=cb_size,
+            checkbox_radius=max(2, _round(4 * scale)),
+            checkbox_stroke=cb_stroke,
+            check_stroke=check_stroke,
+            check_path=check_path,
+            cb_top=cy - cb_size // 2,
+            capsule_x=cap_x,
+            capsule_w=cap_w,
+            capsule_h=cap_h,
+            capsule_radius=cap_r,
+            cap_top=cy - cap_h // 2,
+            cap_text_x=cap_x + cap_w / 2.0,
+            cap_text_y=cy + _round(0.32 * cap_font),
+            task_x=task_x,
+            task_text_y=cy + _round(0.30 * task_font),
+            note_text_y=cy + _round(0.38 * note_font),
+            note_gap=_round(16 * scale),
+            cy=cy,
+            sep_y=_round(68 * scale),
+        )
+
+    def _format_task_texts(self, t: DisplayTask, metrics: TaskMetrics) -> tuple[str, str, str]:
+        """回傳 (任務文字, 備註, 膠囊文字)，均已依欄寬截斷。"""
+        category = " ".join((t.category or "").split()) or "其他"
+        task_weight = "medium" if t.done else "bold"
+
+        if t.overdue:
+            cap_label = "逾期"
+            cap_measure_font = self._font("bold", metrics.capsule_font)
+        else:
+            cap_weight = "medium" if t.done else "bold"
+            cap_measure_font = self._font(cap_weight, metrics.capsule_font)
+            cap_label = truncate_to_width(category, cap_measure_font, max(8, metrics.capsule_w - 8))
+
+        raw_task = " ".join((t.task or "").split())
+        if t.overdue:
+            raw_task = f"[{category}] {raw_task}" if category else raw_task
+
+        note_font = self._font("medium", metrics.note_font)
+        raw_note = " ".join((t.note or "").split())
+        note = ""
+        note_w = 0.0
+        if raw_note:
+            max_note_w = max(40, _round(self.rw * 0.35))
+            note = truncate_to_width(raw_note, note_font, max_note_w)
+            note_w = note_font.getlength(note) if note else 0.0
+
+        reserved = (note_w + metrics.note_gap) if note else 0.0
+        task_max_w = max(60.0, self.rw - metrics.task_x - reserved - 4)
+        text = truncate_to_width(raw_task, self._font(task_weight, metrics.task_font), task_max_w)
+        return text, note, cap_label
 
     def plan_tasks(self, tasks: Sequence[DisplayTask]) -> TaskPlan:
-        """計算要顯示的任務、每筆換行結果與 y 座標；保證不超出 84–650 區塊。"""
-        if not tasks:
-            return TaskPlan(layouts=(), hidden_count=0, overflow_y=None)
+        """計算要顯示的任務、列高與每列文字（>7 筆時動態縮小列高與字型）。
 
-        prepared: list[dict] = []
-        for t in tasks:
-            prefix = ""
-            if t.overdue:
-                prefix += "[逾期] "
-            prefix += f"[{t.category}] "
-            lines = wrap_text(t.task, self.f_task, TEXT_WIDTH, MAX_TASK_LINES, initial_prefix=prefix)
-            note_inline = False
-            note_line: Optional[str] = None
-            if t.note:
-                note_w = self.f_note.getlength(t.note)
-                line_w = self.f_task.getlength(lines[0])
-                if len(lines) == 1 and line_w + NOTE_INLINE_GAP + note_w <= TEXT_WIDTH:
-                    # 單行任務且空間足夠：備註放右側（省下一行高度）
-                    note_inline = True
-                    note_line = t.note
-                else:
-                    note_line = truncate_to_width(t.note, self.f_note, TEXT_WIDTH)
-            height = len(lines) * TASK_LINE_H
-            if note_line and not note_inline:
-                height += NOTE_LINE_H
-            prepared.append(
+        * 1~7 筆：列高 76、全部顯示
+        * 8 筆：列高 66
+        * 9 筆：列高 59
+        * >9 筆：列高 57（縮小 0.75 倍），顯示前 8 筆＋溢位列「...尚有 N 項未顯示」
+        """
+        n = len(tasks)
+        if n == 0:
+            return TaskPlan(layouts=(), hidden_count=0, metrics=self.build_metrics(BASE_ROW_H))
+
+        if n <= MAX_ROWS_SINGLE:
+            row_h, visible = BASE_ROW_H, n
+        elif n == 8:
+            row_h, visible = ROW_H_8, 8
+        elif n == 9:
+            row_h, visible = ROW_H_9, 9
+        else:
+            row_h, visible = ROW_H_MANY, VISIBLE_ROWS_MANY
+
+        metrics = self.build_metrics(row_h)
+        layouts: list[TaskLayout] = []
+        for i, t in enumerate(tasks[:visible]):
+            y0 = TASKS_TOP + i * row_h
+            text, note, cap_label = self._format_task_texts(t, metrics)
+            layouts.append(
+                TaskLayout(
+                    task=t,
+                    text=text,
+                    note=note,
+                    category_label=cap_label,
+                    y0=y0,
+                    y1=y0 + row_h,
+                )
+            )
+
+        hidden = n - visible
+        overflow_y = (TASKS_TOP + visible * row_h) if hidden > 0 else None
+        overflow_text = f"...尚有 {hidden} 項未顯示" if hidden > 0 else ""
+        return TaskPlan(
+            layouts=tuple(layouts),
+            hidden_count=hidden,
+            metrics=metrics,
+            overflow_y=overflow_y,
+            overflow_text=overflow_text,
+        )
+
+    # ---- 各區塊 context ---------------------------------------------------
+
+    def _build_weather_context(self, weather: Optional[dict], now: datetime) -> dict:
+        panel = weather_mod.select_weather_panel(weather, now)
+        day = panel.get("day") if isinstance(panel.get("day"), dict) else {}
+        has = bool(panel.get("has_data"))
+        category = panel.get("category") if has else "overcast"
+        if category not in ("clear", "partly", "overcast", "rain", "thunder"):
+            category = "overcast"
+
+        if has:
+            desc = str(day.get("description") or weather_mod.classify_wmo(day.get("code"))[1])
+            tmin, tmax = day.get("tmin"), day.get("tmax")
+            if isinstance(tmin, (int, float)) and isinstance(tmax, (int, float)):
+                temp_text = f"{int(tmin)}°–{int(tmax)}°C"
+            else:
+                temp_text = "--°C"
+            fmin, fmax = day.get("feels_min"), day.get("feels_max")
+            if isinstance(fmin, (int, float)) and isinstance(fmax, (int, float)):
+                feels_text = f"體感 {int(fmin)}°–{int(fmax)}°C"
+            else:
+                feels_text = ""
+            pop = day.get("pop")
+            pop_text = f"{int(pop)}%" if isinstance(pop, (int, float)) and not isinstance(pop, bool) else "--%"
+            advice = weather_mod.weather_advice(day)
+        else:
+            desc = "尚無天氣資料"
+            temp_text = "--°C"
+            feels_text = ""
+            pop_text = "--%"
+            advice = {"text": "", "emphasis": False}
+
+        desc_font = self._font("bold", WEATHER_DESC_FONT)
+        desc_max_w = max(40, self.lw - 106 - 4)
+        desc = truncate_to_width(desc, desc_font, desc_max_w)
+
+        temp_font_obj, temp_font = self._fit_font(
+            "bold", temp_text, max(60, self.lw - 104 - 4), WEATHER_TEMP_FONT, WEATHER_TEMP_MIN_FONT
+        )
+        if feels_text:
+            feels_font = self._font("medium", WEATHER_FEELS_FONT)
+            feels_text = truncate_to_width(feels_text, feels_font, desc_max_w)
+
+        pill_x = self.lr - WEATHER_PILL_W
+        pop_font = self._font("bold", WEATHER_POP_FONT)
+        pop_max_w = max(30, pill_x - (self.lx + 26) - 4)
+        pop_text = truncate_to_width(pop_text, pop_font, pop_max_w)
+
+        advice_text = str(advice.get("text") or "")
+        return {
+            "place": panel.get("place") or weather_mod.DEFAULT_PLACE,
+            "label": panel.get("label") or "今日",
+            "night": bool(panel.get("label_night")),
+            "has_data": has,
+            "icon": category,
+            "icon_color": "#000000" if has else "#BBBBBB",
+            "desc": desc,
+            "temp_text": temp_text,
+            "temp_font": temp_font,
+            "feels_text": feels_text,
+            "pop_text": pop_text,
+            "advice_text": advice_text,
+            "advice_emphasis": bool(advice.get("emphasis")),
+            "show_advice": bool(has and advice_text),
+            "place_y": 48,
+            "badge_x": self.lr - 64,
+            "badge_y": 30,
+            "badge_w": 64,
+            "badge_h": 24,
+            "badge_text_x": self.lr - 32,
+            "badge_text_y": 47,
+            "icon_x": self.lx,
+            "icon_y": 68,
+            "desc_x": self.lx + 106,
+            "desc_y": 92,
+            "temp_x": self.lx + 104,
+            "temp_y": 144,
+            "feels_x": self.lx + 106,
+            "feels_y": 172,
+            "rain_x": self.lx,
+            "rain_y": 206,
+            "pill_x": pill_x,
+            "pill_y": 206,
+            "pill_w": WEATHER_PILL_W,
+            "pill_h": WEATHER_PILL_H,
+        }
+
+    def _build_schedule_context(
+        self,
+        day: Optional[ScheduleDay],
+        title: str,
+        weekday: Optional[int],
+    ) -> dict:
+        title = (title or "今日課表").strip()
+        periods_raw = split_periods(day.periods if day else "", MAX_PERIODS)
+        # ≤5 節：單欄寬鬆行高 42；6~7 節：縮減行高 34，7 節結束於 572 < 必帶物品框 592
+        row_h = SCHED_PERIOD_ROW_H_WIDE if len(periods_raw) <= 5 else SCHED_PERIOD_ROW_H_COMPACT
+        subject_font = self._font("medium", SCHED_PERIOD_FONT)
+        max_subject_w = max(40, self.lw - 42 - 4)
+
+        periods = []
+        for i, raw_subject in enumerate(periods_raw):
+            top = SCHED_PERIOD_TOP + i * row_h
+            subject = truncate_to_width(" ".join(raw_subject.split()), subject_font, max_subject_w)
+            periods.append(
                 {
-                    "task": t,
-                    "lines": lines,
-                    "note": note_line,
-                    "note_inline": note_inline,
-                    "height": height,
+                    "n": i + 1,
+                    "subject": subject,
+                    "top": top,
+                    "num_baseline": top + 21,
+                    "subj_baseline": top + 22,
                 }
             )
 
-        avail_top = TASKS_TOP + TASKS_TOP_PAD
-        avail_bottom = TASKS_BOTTOM - TASKS_BOTTOM_PAD
-        available = avail_bottom - avail_top
+        target_weekday: Optional[int] = None
+        if weekday in WEEKDAY_NAMES:
+            target_weekday = int(weekday)  # type: ignore[arg-type]
+        elif day is not None and day.weekday in WEEKDAY_NAMES:
+            target_weekday = day.weekday
+        badge_text = WEEKDAY_NAMES.get(target_weekday, "") if target_weekday else ""
 
-        def total_h(items: Sequence[dict]) -> int:
-            if not items:
-                return 0
-            return sum(i["height"] for i in items) + ITEM_GAP * (len(items) - 1)
+        title_font = self._font("bold", SCHED_TITLE_FONT)
+        badge_x = self.lx + _round(title_font.getlength(title)) + 12
+        badge_x = min(badge_x, self.lr - 56)
 
-        cap = min(len(prepared), MAX_VISIBLE_TASKS)
-        if cap == len(prepared) and total_h(prepared[:cap]) <= available:
-            shown = prepared[:cap]
-            hidden = 0
-        else:
-            # 需要顯示「...尚有 N 項未顯示」，先預留該列高度
-            budget = available - (OVERFLOW_LINE_H + ITEM_GAP)
-            shown = []
-            used = 0
-            for item in prepared[:cap]:
-                gap = ITEM_GAP if shown else 0
-                if used + gap + item["height"] <= budget:
-                    shown.append(item)
-                    used += gap + item["height"]
-                else:
-                    break
-            hidden = len(prepared) - len(shown)
+        items_text = " ".join(day.items.split()) if day else ""
+        has_items = bool(items_text)
+        lines: list[str] = []
+        if has_items:
+            lines = wrap_text(items_text, self._font("bold", ITEMS_FONT), max(40, self.lw - 38), 2)
 
-        layouts: list[TaskLayout] = []
-        y = avail_top
-        for i, item in enumerate(shown):
-            if i > 0:
-                y += ITEM_GAP
-            h = item["height"]
-            layouts.append(
-                TaskLayout(
-                    task=item["task"],
-                    lines=tuple(item["lines"]),
-                    note=item["note"],
-                    y0=y,
-                    y1=y + h,
-                    note_inline=item["note_inline"],
-                )
-            )
-            y += h
+        return {
+            "title": title,
+            "title_x": self.lx,
+            "title_y": 316,
+            "badge_text": badge_text,
+            "badge_x": badge_x,
+            "badge_y": 294,
+            "badge_text_x": badge_x + 28,
+            "badge_text_y": 314,
+            "has_periods": bool(periods),
+            "periods": periods,
+            "items_box": {
+                "has_items": has_items,
+                "lines": lines,
+                "line_ys": [654, 682][: len(lines)],
+                "label_y": 620,
+                "box_x": self.lx,
+                "box_y": ITEMS_BOX_TOP,
+                "box_w": self.lw,
+                "box_h": ITEMS_BOX_H,
+            },
+        }
 
-        overflow_y: Optional[int] = None
-        if hidden > 0:
-            overflow_y = y + ITEM_GAP
-        return TaskPlan(layouts=tuple(layouts), hidden_count=hidden, overflow_y=overflow_y)
+    def _build_tasks_context(self, tasks: Sequence[DisplayTask]) -> dict:
+        total = len(tasks)
+        done = sum(1 for t in tasks if t.done)
+        undone = total - done
+        plan = self.plan_tasks(tasks)
+        m = plan.metrics
+        progress_fill_w = _round(PROGRESS_BAR_W * done / total) if total else 0
+        progress_fill_rx = min(6.0, progress_fill_w / 2.0) if progress_fill_w > 0 else 0
 
-    # ---- 主流程 -----------------------------------------------------------
+        rows = [
+            {
+                "y0": layout.y0,
+                "text": layout.text,
+                "note": layout.note,
+                "done": layout.task.done,
+                "overdue": layout.task.overdue,
+                "category_label": layout.category_label,
+            }
+            for layout in plan.layouts
+        ]
+        overflow = {
+            "show": plan.hidden_count > 0,
+            "y0": plan.overflow_y or 0,
+            "text": plan.overflow_text,
+            "text_y": m.cy + _round(0.38 * OVERFLOW_FONT_SIZE),
+            "sep_y": m.sep_y,
+        }
+        return {
+            "total": total,
+            "done": done,
+            "undone": undone,
+            "progress_fill_w": progress_fill_w,
+            "progress_fill_rx": progress_fill_rx,
+            "has_tasks": total > 0,
+            "rows": rows,
+            "overflow": overflow,
+            "plan": plan,
+        }
+
+    def _build_footer_context(self, status: Optional[dict]) -> dict:
+        info = parse_kindle_status(status)
+        return {"source": FOOTER_SOURCE_TEXT, **info}
+
+    # ---- SVG / 影像 -------------------------------------------------------
+
+    def build_svg(
+        self,
+        tasks: Sequence[DisplayTask],
+        schedule_day: Optional[ScheduleDay],
+        schedule_title: str,
+        now: datetime,
+        weather: Optional[dict] = None,
+        status: Optional[dict] = None,
+        schedule_weekday: Optional[int] = None,
+    ) -> str:
+        """產生完整 1024x758 SVG 字串（供 resvg 光柵化與測試檢查）。"""
+        now = normalize_now(now)
+        date_text = f"{now.year}/{now.month:02d}/{now.day:02d}"
+        weekday_char = WEEKDAY_CHARS[now.isoweekday()]
+        date_font = self._font("bold", DATE_FONT_SIZE)
+        weekday_x = self.rx + _round(date_font.getlength(date_text)) + 16
+
+        tasks_ctx = self._build_tasks_context(tasks)
+        metrics = tasks_ctx["plan"].metrics
+        ctx = {
+            "W": CANVAS_W,
+            "H": CANVAS_H,
+            "M": self.left_margin,
+            "split_x": self.split_x,
+            "lx": self.lx,
+            "lr": self.lr,
+            "lw": self.lw,
+            "rx": self.rx,
+            "rr": self.rr,
+            "rw": self.rw,
+            "date_text": date_text,
+            "weekday_char": weekday_char,
+            "weekday_x": weekday_x,
+            "w": self._build_weather_context(weather, now),
+            "s": self._build_schedule_context(schedule_day, schedule_title, schedule_weekday),
+            "t": {k: v for k, v in tasks_ctx.items() if k != "plan"},
+            "m": asdict(metrics),
+            "f": self._build_footer_context(status),
+        }
+        return _JINJA_ENV.get_template(_TEMPLATE_NAME).render(**ctx)
+
+    def rasterize(self, svg: str) -> Image.Image:
+        """把 SVG 光柵化為 1024x758 的 8-bit 灰階影像（橫式預覽用）。"""
+        return rasterize_svg(svg, self.font_files)
 
     def render(
         self,
@@ -676,191 +1190,55 @@ class BoardRenderer:
         schedule_day: Optional[ScheduleDay],
         schedule_title: str,
         now: datetime,
+        weather: Optional[dict] = None,
+        status: Optional[dict] = None,
+        schedule_weekday: Optional[int] = None,
     ) -> Image.Image:
-        img = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
-        draw = ImageDraw.Draw(img)
-
-        completed = sum(1 for t in tasks if t.done)
-        total = len(tasks)
-
-        self._render_header(draw, now, completed, total)
-        self._render_tasks(draw, tasks)
-        self._render_schedule(draw, schedule_title, schedule_day)
-        # Footer（976–1024）不畫任何東西，保持純白留給 Kindle 端疊印
-
-        return img.convert("L")
-
-    # ---- Header -----------------------------------------------------------
-
-    def _render_header(self, draw: ImageDraw.ImageDraw, now: datetime, completed: int, total: int) -> None:
-        # 整條黑底（含最上方 TOP_MARGIN 的狀態列區域），文字往下移 TOP_MARGIN 排版
-        draw.rectangle([0, HEADER_TOP, WIDTH - 1, HEADER_BOTTOM - 1], fill=INK)
-        cy = HEADER_TEXT_CENTER_Y
-        date_text = (
-            f"{now.year}/{now.month:02d}/{now.day:02d} ({WEEKDAY_CHARS[now.isoweekday()]})"
+        """回傳 1024x758 橫式、mode == 'L' 的看板影像（尚未旋轉）。"""
+        svg = self.build_svg(
+            tasks,
+            schedule_day,
+            schedule_title,
+            now,
+            weather=weather,
+            status=status,
+            schedule_weekday=schedule_weekday,
         )
-        draw.text((PAD_X, cy), date_text, font=self.f_header_date, fill=PAPER, anchor="lm")
-        count_text = f"已完成 {completed} / {total}"
-        draw.text((WIDTH - PAD_X, cy), count_text, font=self.f_header_count, fill=PAPER, anchor="rm")
+        return self.rasterize(svg)
 
-    # ---- Tasks ------------------------------------------------------------
 
-    def _render_tasks(self, draw: ImageDraw.ImageDraw, tasks: Sequence[DisplayTask]) -> None:
-        if not tasks:
-            draw.text(
-                (WIDTH // 2, (TASKS_TOP + TASKS_BOTTOM) // 2),
-                "今天沒有作業，好好休息！",
-                font=self.f_empty,
-                fill=GRAY,
-                anchor="mm",
-            )
-            return
+def rasterize_svg(svg: str, font_files: Sequence[str], background: str = "#ffffff") -> Image.Image:
+    """以 resvg-py 載入指定字型檔光柵化 SVG，回傳 8-bit 灰階的 1024x758 影像。"""
+    files = list(dict.fromkeys(str(f) for f in font_files))
+    png_bytes = resvg_py.svg_to_bytes(
+        svg_string=svg,
+        font_files=files,
+        skip_system_fonts=True,
+        background=background,
+    )
+    with Image.open(io.BytesIO(png_bytes)) as raw:
+        img = raw.convert("L")
+    if img.size != (CANVAS_W, CANVAS_H):
+        raise RuntimeError(f"resvg 輸出尺寸異常：{img.size}，預期 {(CANVAS_W, CANVAS_H)}")
+    return img
 
-        plan = self.plan_tasks(tasks)
-        if not plan.layouts:
-            # 極端情況（單筆任務高度超過預算）：仍顯示提示，不讓區塊空白
-            draw.text(
-                (WIDTH // 2, (TASKS_TOP + TASKS_BOTTOM) // 2),
-                f"...尚有 {plan.hidden_count} 項未顯示",
-                font=self.f_overflow,
-                fill=GRAY,
-                anchor="mm",
-            )
-            return
 
-        for layout in plan.layouts:
-            self._draw_task_item(draw, layout)
+def rotate_for_kindle(img: Image.Image, rotate: int = DEFAULT_ROTATE) -> Image.Image:
+    """把 1024x758 橫式影像旋轉為 758x1024 直式灰階影像。
 
-        if plan.hidden_count > 0 and plan.overflow_y is not None:
-            text = f"...尚有 {plan.hidden_count} 項未顯示"
-            cy = plan.overflow_y + OVERFLOW_LINE_H // 2
-            draw.text((WIDTH // 2, cy), text, font=self.f_overflow, fill=GRAY, anchor="mm")
-
-    def _draw_task_item(self, draw: ImageDraw.ImageDraw, layout: TaskLayout) -> None:
-        t = layout.task
-        color = GRAY if t.done else INK
-
-        box_top = layout.y0 + (TASK_LINE_H - CHECKBOX_SIZE) // 2
-        self._draw_checkbox(draw, PAD_X, box_top, t.done)
-
-        y = layout.y0
-        for line in layout.lines:
-            cy = y + TASK_LINE_H // 2
-            draw.text((TEXT_LEFT, cy), line, font=self.f_task, fill=color, anchor="lm")
-            if t.done:
-                w = self.f_task.getlength(line)
-                draw.line([(TEXT_LEFT, cy), (TEXT_LEFT + w, cy)], fill=GRAY, width=2)
-            y += TASK_LINE_H
-
-        if layout.note:
-            if layout.note_inline:
-                cy = layout.y0 + TASK_LINE_H // 2
-                draw.text((TEXT_RIGHT, cy), layout.note, font=self.f_note, fill=GRAY, anchor="rm")
-            else:
-                cy = y + NOTE_LINE_H // 2
-                draw.text((TEXT_LEFT, cy), layout.note, font=self.f_note, fill=GRAY, anchor="lm")
-
-    @staticmethod
-    def _draw_checkbox(draw: ImageDraw.ImageDraw, x: int, y: int, checked: bool) -> None:
-        s = CHECKBOX_SIZE
-        x1 = x + s - 1
-        y1 = y + s - 1
-        if checked:
-            draw.rounded_rectangle([x, y, x1, y1], radius=5, fill=INK)
-            draw.line(
-                [(x + 7, y + 16), (x + 13, y + 23), (x + 24, y + 10)],
-                fill=PAPER,
-                width=4,
-                joint="curve",
-            )
-        else:
-            draw.rounded_rectangle([x, y, x1, y1], radius=5, outline=INK, width=CHECKBOX_BORDER)
-
-    # ---- Schedule ---------------------------------------------------------
-
-    def _render_schedule(
-        self,
-        draw: ImageDraw.ImageDraw,
-        title: str,
-        day: Optional[ScheduleDay],
-    ) -> None:
-        # 上緣 3px 實線分隔
-        draw.rectangle([0, SCHEDULE_TOP, WIDTH - 1, SCHEDULE_TOP + SCHEDULE_RULE_H - 1], fill=INK)
-
-        # 標題（今日課表 / 明日課表 / 下週一課表）
-        draw.text((PAD_X, SCHEDULE_TITLE_CENTER_Y), title, font=self.f_sched_title, fill=INK, anchor="lm")
-
-        # 第 1～7 節：兩列網格（4 + 3）
-        periods = split_periods(day.periods if day else "", MAX_PERIODS)
-        grid_x0 = PAD_X
-        grid_x1 = WIDTH - PAD_X
-        total_w = grid_x1 - grid_x0  # 710
-
-        for i in range(MAX_PERIODS):
-            if i < 4:
-                cols, row, col_idx = 4, 0, i
-            else:
-                cols, row, col_idx = 3, 1, i - 4
-            cw = (total_w - (cols - 1) * PERIOD_CELL_GAP) / cols
-            x0 = grid_x0 + col_idx * (cw + PERIOD_CELL_GAP)
-            x1 = x0 + cw
-            y0 = PERIOD_GRID_TOP if row == 0 else PERIOD_ROW2_TOP
-            y1 = y0 + PERIOD_CELL_H
-            cx = (x0 + x1) / 2
-            cy = (y0 + y1) / 2
-
-            if i < len(periods):
-                label = f"{i + 1} {periods[i]}"
-                draw.rounded_rectangle(
-                    [x0, y0, x1, y1], radius=PERIOD_CELL_RADIUS, fill=PAPER, outline=INK, width=2
-                )
-                font = self._fit_period_font(label, cw - 16)
-                draw.text((cx, cy), label, font=font, fill=INK, anchor="mm")
-            else:
-                draw.rounded_rectangle(
-                    [x0, y0, x1, y1], radius=PERIOD_CELL_RADIUS, fill=LIGHT_BG
-                )
-                draw.text((cx, cy), f"{i + 1} —", font=self.f_period, fill=GRAY, anchor="mm")
-
-        # 攜帶物品高亮框 y: 860–966
-        box = [PAD_X, ITEMS_BOX_TOP, WIDTH - PAD_X, ITEMS_BOX_BOTTOM]
-        box_cx = (box[0] + box[2]) / 2
-        box_cy = (box[1] + box[3]) / 2
-        items_text = (day.items if day else "").strip()
-
-        if items_text:
-            draw.rounded_rectangle(box, radius=ITEMS_BOX_RADIUS, fill=INK)
-            inner_width = (box[2] - box[0]) - 2 * ITEMS_PADDING_X
-            lines = wrap_text(
-                items_text,
-                self.f_items,
-                inner_width,
-                ITEMS_MAX_LINES,
-                initial_prefix="必帶：",
-            )
-            total_h = len(lines) * ITEMS_LINE_H
-            start_y = box_cy - total_h / 2
-            for idx, line in enumerate(lines):
-                cy = start_y + idx * ITEMS_LINE_H + ITEMS_LINE_H / 2
-                draw.text(
-                    (box[0] + ITEMS_PADDING_X, cy),
-                    line,
-                    font=self.f_items,
-                    fill=PAPER,
-                    anchor="lm",
-                )
-        else:
-            draw.rounded_rectangle(box, radius=ITEMS_BOX_RADIUS, fill=LIGHT_BG)
-            draw.text((box_cx, box_cy), "無特別攜帶物品", font=self.f_items, fill=GRAY, anchor="mm")
-
-    def _fit_period_font(self, text: str, max_width: float) -> ImageFont.FreeTypeFont:
-        size = PERIOD_FONT_SIZE
-        while size > PERIOD_MIN_FONT_SIZE:
-            font = self._font(size, False)
-            if font.getlength(text) <= max_width:
-                return font
-            size -= 2
-        return self._font(PERIOD_MIN_FONT_SIZE, False)
+    rotate=270（預設）代表順時針轉 90°：設計畫布左緣（LEFT_MARGIN）→ 直式影像頂端，
+    對應 Kindle 原生狀態列所在的位置。rotate=90 則是逆時針轉 90°。
+    """
+    r = normalize_rotate(rotate)
+    if img.mode != "L":
+        img = img.convert("L")
+    if r == 270:
+        out = img.transpose(Image.Transpose.ROTATE_270)
+    else:
+        out = img.transpose(Image.Transpose.ROTATE_90)
+    if out.size != (KINDLE_W, KINDLE_H):
+        raise RuntimeError(f"旋轉後尺寸異常：{out.size}，預期 {(KINDLE_W, KINDLE_H)}")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -882,23 +1260,40 @@ def render_board_image(
     schedule_day: Optional[ScheduleDay],
     schedule_title: str,
     now: datetime,
+    weather: Optional[dict] = None,
+    status: Optional[dict] = None,
+    schedule_weekday: Optional[int] = None,
     bold_font_path: Optional[str] = None,
+    medium_font_path: Optional[str] = None,
     regular_font_path: Optional[str] = None,
+    left_margin: Optional[int] = None,
 ) -> Image.Image:
-    """用已解析、已排序的任務清單與課表資料繪製看板。回傳 mode == 'L' 的 758x1024 影像。"""
+    """用已解析、已排序的任務清單與課表資料繪製橫式看板（1024x758, mode='L'）。"""
     now = normalize_now(now)
-    renderer = BoardRenderer(bold_font_path, regular_font_path)
-    return renderer.render(tasks, schedule_day, schedule_title, now)
+    renderer = BoardRenderer(bold_font_path, medium_font_path, regular_font_path, left_margin)
+    return renderer.render(
+        tasks,
+        schedule_day,
+        schedule_title,
+        now,
+        weather=weather,
+        status=status,
+        schedule_weekday=schedule_weekday,
+    )
 
 
 def generate_board_image(
     tasks_csv: str,
     schedule_csv: str,
     now: Optional[datetime] = None,
+    weather: Optional[dict] = None,
+    status: Optional[dict] = None,
     bold_font_path: Optional[str] = None,
+    medium_font_path: Optional[str] = None,
     regular_font_path: Optional[str] = None,
+    left_margin: Optional[int] = None,
 ) -> Image.Image:
-    """從兩份 CSV 文字產生看板影像（依 now 的台北時間決定日期與課表）。"""
+    """從兩份 CSV 文字產生橫式看板影像（1024x758, mode='L'）。"""
     now = normalize_now(now)
     tasks = parse_tasks_csv(tasks_csv)
     schedule = parse_schedule_csv(schedule_csv)
@@ -910,8 +1305,13 @@ def generate_board_image(
         schedule.get(weekday),
         title,
         now,
+        weather=weather,
+        status=status,
+        schedule_weekday=weekday,
         bold_font_path=bold_font_path,
+        medium_font_path=medium_font_path,
         regular_font_path=regular_font_path,
+        left_margin=left_margin,
     )
 
 
@@ -935,7 +1335,7 @@ def load_text(source: str, timeout: float = DEFAULT_CSV_TIMEOUT) -> str:
     if re.match(r"^https?://", source, re.I):
         req = urllib.request.Request(
             source,
-            headers={"User-Agent": "kindle-homework-board-renderer/1.0"},
+            headers={"User-Agent": "kindle-homework-board-renderer/2.0"},
         )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -956,12 +1356,17 @@ def _parse_now_argument(value: str) -> datetime:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Render the Kindle Paperwhite 1 homework board (758x1024 8-bit grayscale PNG)."
+        description="Render the Kindle Paperwhite 1 homework board (1024x758 landscape preview + 758x1024 grayscale PNG)."
     )
     parser.add_argument("--now", help="覆寫目前時間（ISO 格式，如 2026-12-21T15:59），僅供預覽／測試")
-    parser.add_argument("--output", help="覆寫 OUTPUT_PATH")
+    parser.add_argument("--output", help="覆寫 OUTPUT_PATH（Kindle 758x1024 直式 PNG）")
+    parser.add_argument("--preview", help="覆寫 PREVIEW_PATH（未旋轉 1024x758 預覽 PNG）")
     parser.add_argument("--tasks-file", help="本機 Tasks CSV 路徑（覆寫 TASKS_CSV_URL）")
     parser.add_argument("--schedule-file", help="本機 Schedule CSV 路徑（覆寫 SCHEDULE_CSV_URL）")
+    parser.add_argument("--weather-file", help="本機天氣 JSON 路徑（覆寫 WEATHER_JSON_PATH）")
+    parser.add_argument("--status-file", help="本機 Kindle 狀態 JSON 路徑（覆寫 KINDLE_STATUS_JSON_PATH）")
+    parser.add_argument("--left-margin", type=int, help="覆寫 BOARD_LEFT_MARGIN（0~200，預設 40）")
+    parser.add_argument("--rotate", help="覆寫 BOARD_ROTATE（90 或 270，預設 270）")
     args = parser.parse_args(argv)
 
     tasks_source = (args.tasks_file or os.environ.get("TASKS_CSV_URL", "")).strip()
@@ -973,11 +1378,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("錯誤：缺少 SCHEDULE_CSV_URL 環境變數（或 --schedule-file）", file=sys.stderr)
         return 2
 
+    try:
+        rotate = normalize_rotate(args.rotate if args.rotate is not None else os.environ.get("BOARD_ROTATE", ""))
+        left_margin = normalize_left_margin(
+            args.left_margin if args.left_margin is not None else os.environ.get("BOARD_LEFT_MARGIN", "")
+        )
+    except ValueError as exc:
+        print(f"錯誤：{exc}", file=sys.stderr)
+        return 2
+
     output_path = (args.output or os.environ.get("OUTPUT_PATH", "")).strip() or "dist/board.png"
+    preview_path = (args.preview or os.environ.get("PREVIEW_PATH", "")).strip()
     now = _parse_now_argument(args.now) if args.now else datetime.now(TZ_TAIPEI)
 
-    bold_path = resolve_font_path(True)
-    regular_path = resolve_font_path(False)
+    weather_path = (args.weather_file or os.environ.get("WEATHER_JSON_PATH", "")).strip()
+    status_path = (args.status_file or os.environ.get("KINDLE_STATUS_JSON_PATH", "")).strip()
+    weather = weather_mod.load_weather_file(weather_path) if weather_path else None
+    status = load_status_file(status_path) if status_path else None
 
     tasks_csv = load_text(tasks_source)
     schedule_csv = load_text(schedule_source)
@@ -988,14 +1405,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     display_tasks = select_tasks(tasks, today)
     weekday, title = select_schedule(today, now.time())
 
-    renderer = BoardRenderer(bold_path, regular_path)
-    img = renderer.render(display_tasks, schedule.get(weekday), title, now)
-    out = save_png(img, output_path)
+    renderer = BoardRenderer(left_margin=left_margin)
+    landscape = renderer.render(
+        display_tasks,
+        schedule.get(weekday),
+        title,
+        now,
+        weather=weather,
+        status=status,
+        schedule_weekday=weekday,
+    )
+    kindle_img = rotate_for_kindle(landscape, rotate)
+    out = save_png(kindle_img, output_path)
+    if preview_path:
+        save_png(landscape, preview_path)
 
+    weather_panel = weather_mod.select_weather_panel(weather, now)
+    status_info = parse_kindle_status(status)
     print(
-        f"[render_board] {out} | {img.size[0]}x{img.size[1]} mode={img.mode} | "
+        f"[render_board] {out} | {kindle_img.size[0]}x{kindle_img.size[1]} mode={kindle_img.mode} | "
+        f"rotate={rotate} left_margin={left_margin} | "
         f"now={now.isoformat(timespec='minutes')} | schedule={title} | "
-        f"tasks shown={sum(1 for t in display_tasks if not t.done)} undone / {len(display_tasks)} total"
+        f"tasks shown={sum(1 for t in display_tasks if not t.done)} undone / {len(display_tasks)} total | "
+        f"weather={weather_panel['label']} {weather_panel['category']} | "
+        f"sync={status_info['sync_text']} battery={status_info['battery_text']}"
     )
     return 0
 

@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="758" viewBox="0 0 1024 758">
+  <defs>
+    <style>
+      .font-sans {
+        font-family: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+      }
+      .bold { font-weight: 700; }
+      .medium { font-weight: 500; }
+      .regular { font-weight: 400; }
+    </style>
+  </defs>
+
+  
+  <rect x="0" y="0" width="1024" height="758" fill="#FFFFFF" />
+
+  
+  
+  
+  <rect x="0" y="0" width="20" height="758" fill="#F4F4F4" />
+  <line x1="20" y1="0" x2="20" y2="758" stroke="#CCCCCC" stroke-width="1" stroke-dasharray="4 4" />
+
+  
+  
+  
+  <line x1="404" y1="20" x2="404" y2="712" stroke="#333333" stroke-width="2" stroke-dasharray="8 6" />
+
+  
+  
+  
+  <g class="font-sans">
+    
+    <text x="44" y="48" font-size="16" class="bold" fill="#333333">新北市新莊區</text>
+    <rect x="316" y="30" width="64" height="24" rx="4" fill="#FFFFFF" stroke="#000000" stroke-width="1.5" />
+    <text x="348" y="47" font-size="14" class="bold" fill="#000000" text-anchor="middle">今日</text>
+
+    
+    <g transform="translate(44, 68)" stroke="#000000" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M22,56 H76 C86,56 92,49 92,40 C92,32 86,25 78,24 C75,11 63,3 49,3 C36,3 25,11 22,23 C12,24 5,32 5,41 C5,50 12,56 22,56 Z" />
+      <line x1="28" y1="68" x2="22" y2="82" />
+      <line x1="48" y1="68" x2="42" y2="82" />
+      <line x1="68" y1="68" x2="62" y2="82" />
+    </g>
+
+    
+    <text x="150" y="92" font-size="20" class="bold" fill="#000000">降雨・晴時多雲</text>
+    <text x="148" y="144" font-size="44" class="bold" fill="#000000" letter-spacing="-1">16°–24°C</text>
+    <text x="150" y="172" font-size="16" class="medium" fill="#555555">體感 15°–23°C</text>
+
+    
+    <g transform="translate(44, 206)">
+      
+      <path d="M10,2 C10,2 2,13 2,19 C2,24 5.5,27 10,27 C14.5,27 18,24 18,19 C18,13 10,2 10,2 Z" fill="#000000" />
+      <text x="26" y="11" font-size="13" class="medium" fill="#444444">最高降雨機率</text>
+      <text x="26" y="36" font-size="24" class="bold" fill="#000000">70%</text>
+    </g>
+
+    
+    <rect x="176" y="206" width="204" height="40" rx="20" fill="#000000" />
+    
+    <g transform="translate(194, 215)" stroke="#FFFFFF" stroke-width="2" fill="none" stroke-linecap="round">
+      <path d="M2,12 C2,5 7,1 12,1 C17,1 22,5 22,12 Z" fill="#FFFFFF" />
+      <path d="M12,12 V19 C12,21 10.5,22 9,22" />
+    </g>
+    <text x="226" y="233" font-size="18" class="bold" fill="#FFFFFF">建議攜帶雨具</text>
+  </g>
+
+  
+  <line x1="44" y1="272" x2="380" y2="272" stroke="#666666" stroke-width="1.5" stroke-dasharray="5 5" />
+
+  
+  
+  
+  <g class="font-sans">
+    
+    <text x="44" y="316" font-size="26" class="bold" fill="#000000">今日課表</text>
+    <rect x="160" y="294" width="56" height="28" rx="6" fill="#000000" />
+    <text x="188" y="314" font-size="16" class="bold" fill="#FFFFFF" text-anchor="middle">週五</text>
+
+    
+    <g font-size="24" class="medium" fill="#000000">
+      
+      <rect x="44" y="340" width="28" height="28" rx="4" fill="#E8E8E8" />
+      <text x="58" y="361" font-size="18" class="bold" fill="#000000" text-anchor="middle">1</text>
+      <text x="86" y="362">數學</text>
+
+      
+      <rect x="44" y="382" width="28" height="28" rx="4" fill="#E8E8E8" />
+      <text x="58" y="403" font-size="18" class="bold" fill="#000000" text-anchor="middle">2</text>
+      <text x="86" y="404">國語</text>
+
+      
+      <rect x="44" y="424" width="28" height="28" rx="4" fill="#E8E8E8" />
+      <text x="58" y="445" font-size="18" class="bold" fill="#000000" text-anchor="middle">3</text>
+      <text x="86" y="446">體育</text>
+
+      
+      <rect x="44" y="466" width="28" height="28" rx="4" fill="#E8E8E8" />
+      <text x="58" y="487" font-size="18" class="bold" fill="#000000" text-anchor="middle">4</text>
+      <text x="86" y="488">社團課</text>
+
+      
+      <rect x="44" y="508" width="28" height="28" rx="4" fill="#E8E8E8" />
+      <text x="58" y="529" font-size="18" class="bold" fill="#000000" text-anchor="middle">5</text>
+      <text x="86" y="530">吉他課</text>
+    </g>
+
+    
+    <rect x="44" y="592" width="336" height="96" rx="10" fill="#1A1A1A" />
+    <text x="62" y="622" font-size="16" class="bold" fill="#CCCCCC">必帶物品提醒</text>
+    <text x="62" y="654" font-size="22" class="bold" fill="#FFFFFF">運動服、水壺、吉他</text>
+    <text x="62" y="678" font-size="16" class="regular" fill="#DDDDDD">無人機電池記得充飽</text>
+  </g>
+
+  
+  
+  
+  <g class="font-sans">
+    
+    <text x="434" y="76" font-size="44" class="bold" fill="#000000" letter-spacing="-0.5">2026/12/25</text>
+    <text x="692" y="74" font-size="30" class="bold" fill="#333333">(五)</text>
+
+    
+    <text x="994" y="52" font-size="18" class="bold" fill="#222222" text-anchor="end">已完成 1 / 5</text>
+    <rect x="834" y="64" width="160" height="12" rx="6" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
+    <rect x="834" y="64" width="32" height="12" rx="6" fill="#000000" />
+
+    
+    <line x1="434" y1="104" x2="994" y2="104" stroke="#000000" stroke-width="3" />
+
+    
+    <text x="434" y="144" font-size="24" class="bold" fill="#000000">待辦事項</text>
+    <text x="994" y="142" font-size="16" class="medium" fill="#555555" text-anchor="end">尚有 4 項未完成</text>
+
+    
+    <g transform="translate(434, 168)">
+      <rect x="0" y="14" width="28" height="28" rx="4" fill="#FFFFFF" stroke="#000000" stroke-width="3" />
+      <rect x="44" y="12" width="64" height="32" rx="6" fill="#EEEEEE" stroke="#000000" stroke-width="1.5" />
+      <text x="76" y="34" font-size="18" class="bold" fill="#000000" text-anchor="middle">數學</text>
+      <text x="122" y="36" font-size="26" class="bold" fill="#000000">Chap 2, p45–56</text>
+      <text x="560" y="35" font-size="18" class="medium" fill="#555555" text-anchor="end">需簽名</text>
+      <line x1="0" y1="68" x2="560" y2="68" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
+    </g>
+
+    
+    <g transform="translate(434, 244)">
+      <rect x="0" y="14" width="28" height="28" rx="4" fill="#FFFFFF" stroke="#000000" stroke-width="3" />
+      <rect x="44" y="12" width="64" height="32" rx="6" fill="#EEEEEE" stroke="#000000" stroke-width="1.5" />
+      <text x="76" y="34" font-size="18" class="bold" fill="#000000" text-anchor="middle">國語</text>
+      <text x="122" y="36" font-size="26" class="bold" fill="#000000">第三課生字</text>
+      <text x="560" y="35" font-size="18" class="medium" fill="#555555" text-anchor="end">約 20 min</text>
+      <line x1="0" y1="68" x2="560" y2="68" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
+    </g>
+
+    
+    <g transform="translate(434, 320)">
+      <rect x="0" y="14" width="28" height="28" rx="4" fill="#FFFFFF" stroke="#000000" stroke-width="3" />
+      <rect x="44" y="12" width="64" height="32" rx="6" fill="#000000" />
+      <text x="76" y="34" font-size="18" class="bold" fill="#FFFFFF" text-anchor="middle">逾期</text>
+      <text x="122" y="36" font-size="26" class="bold" fill="#000000">[英語] Unit 4 單字訂正</text>
+      <line x1="0" y1="68" x2="560" y2="68" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
+    </g>
+
+    
+    <g transform="translate(434, 396)">
+      <rect x="0" y="14" width="28" height="28" rx="4" fill="#FFFFFF" stroke="#000000" stroke-width="3" />
+      <rect x="44" y="12" width="64" height="32" rx="6" fill="#EEEEEE" stroke="#000000" stroke-width="1.5" />
+      <text x="76" y="34" font-size="18" class="bold" fill="#000000" text-anchor="middle">社團</text>
+      <text x="122" y="36" font-size="26" class="bold" fill="#000000">電池記得充電</text>
+      <text x="560" y="35" font-size="18" class="medium" fill="#555555" text-anchor="end">每日例行</text>
+      <line x1="0" y1="68" x2="560" y2="68" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
+    </g>
+
+    
+    <g transform="translate(434, 472)">
+      <rect x="0" y="14" width="28" height="28" rx="4" fill="#555555" stroke="#555555" stroke-width="3" />
+      <path d="M6,28 L12,34 L22,22" fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+      <rect x="44" y="12" width="64" height="32" rx="6" fill="#F4F4F4" stroke="#999999" stroke-width="1.5" />
+      <text x="76" y="34" font-size="18" class="medium" fill="#777777" text-anchor="middle">吉他</text>
+      <text x="122" y="36" font-size="26" class="medium" fill="#777777" text-decoration="line-through">帶吉他出門</text>
+      <line x1="0" y1="68" x2="560" y2="68" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
+    </g>
+  </g>
+
+  
+  
+  
+  <line x1="20" y1="712" x2="1024" y2="712" stroke="#333333" stroke-width="1.5" />
+  <g class="font-sans">
+    
+    <text x="44" y="741" font-size="15" class="regular" fill="#666666">CWA + Open-Meteo · Google Sheets</text>
+
+    
+    <text x="860" y="742" font-size="18" class="medium" fill="#222222" text-anchor="end">Sync: 12/25 11:31</text>
+
+    
+    <g transform="translate(888, 726)">
+      <rect x="0" y="0" width="34" height="18" rx="3" fill="none" stroke="#000000" stroke-width="2" />
+      <rect x="35" y="5" width="3" height="8" rx="1" fill="#000000" />
+      <rect x="3" y="3" width="24" height="12" rx="1" fill="#000000" />
+    </g>
+    <text x="994" y="742" font-size="18" class="bold" fill="#000000" text-anchor="end">88%</text>
+  </g>
+</svg>

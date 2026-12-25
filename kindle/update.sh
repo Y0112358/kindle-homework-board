@@ -3,10 +3,10 @@
 # Kindle Paperwhite 1 (EY21, 韌體 5.6.1.1) 每日作業與課表看板更新腳本
 #
 # 單次週期：
-#   1. 啟用 Wi-Fi 並等待連線（最多 30 秒，逾時保留現有畫面）
+#   1. 啟用 Wi-Fi 並等待連線（最多 60 秒，逾時保留現有畫面）
 #   2. 以靜態編譯的 curl 下載 board.png，並利用 HTTP Date 標頭校準時鐘
 #   3. 驗證 PNG 檔頭與大小 → 比對 md5（有變更或每 4 次定期全刷才 eips 刷圖）
-#   4. 於底部保留區（第 38 列）疊印同步時間與電量，電量 <= 15% 顯示低電量警告
+#   4. 透過 GAS Web App 回報當下電量（伺服器時間即看板顯示的 Sync 時間）
 #   5. 關閉 Wi-Fi，依台灣時間計算睡眠秒數後 rtcwake 休眠
 #
 # 前置假設：
@@ -17,10 +17,13 @@
 # 圖檔直接由看板 GitHub 專案（公開儲存庫）的 board-assets 分支提供，
 # 不需要任何網站或 GitHub Pages（raw.githubusercontent.com 的快取約 5 分鐘）。
 # 安裝後請把下方 BOARD_URL 的 REPLACE_GITHUB_OWNER / REPLACE_GITHUB_REPO /
-# REPLACE_WITH_16_CHAR_TOKEN 換成實際值（TOKEN = GitHub Secret BOARD_PATH_TOKEN）。
+# REPLACE_WITH_16_CHAR_TOKEN 換成實際值（TOKEN = GitHub Secret BOARD_PATH_TOKEN），
+# 並把 REPORT_URL 的 REPLACE_WEB_APP_URL / REPLACE_CSV_TOKEN 換成 GAS Web App 網址
+# 與指令碼屬性 CSV_TOKEN（Sync 時間與電量由雲端渲染在圖片底部狀態列）。
 
 # ===== 變數定義 =======================================================
 BOARD_URL="https://raw.githubusercontent.com/REPLACE_GITHUB_OWNER/REPLACE_GITHUB_REPO/board-assets/kindle/REPLACE_WITH_16_CHAR_TOKEN/board.png"
+REPORT_URL="REPLACE_WEB_APP_URL?action=report&key=REPLACE_CSV_TOKEN"
 CURL_BIN="/mnt/us/bin/curl"
 CA_BUNDLE="/mnt/us/bin/ca-bundle.crt"   # 現代根憑證包（Kindle 內建憑證過舊，需 --cacert 指定）
 IMG_TMP="/tmp/board_new.png"
@@ -31,7 +34,6 @@ HEADER_TMP="/tmp/board_headers.txt"
 STATE_DIR="/mnt/us/dashboard"
 LOG_FILE="$STATE_DIR/update.log"
 PID_FILE="/tmp/board.pid"
-OVERLAY_STATE_FILE="/tmp/board_overlay_state"
 
 # 由 main() 在啟動時自動解析的系統工具路徑（KUAL 背景程序的 PATH 不含 /usr/sbin）
 EIPS_BIN=""
@@ -212,54 +214,53 @@ is_valid_png() {
     return 0
 }
 
-# ===== 疊印電量與同步時間（Footer 第 38 列） ===========================
+# ===== 回報電量與同步時間（GAS Web App） ==============================
+# 看板底部狀態列的 Sync 時間與電量由雲端直接渲染在圖片上（方案 A）；
+# Kindle 每次連網更新時回報當下電量給 GAS，GAS 記錄伺服器時間，
+# 下次產圖時 workflow 讀取 status 端點並寫入 footer（電量為更新當時的值，非即時）。
 
-overlay_status() {
-    local bat mode sync_time bat_label layout prev
+report_battery() {
+    local bat url out rc
+    REPORT_URL_PLACEHOLDER="REPLACE_WEB_APP_URL?action=report&key=REPLACE_CSV_TOKEN"
+    if [ -z "$REPORT_URL" ] || [ "$REPORT_URL" = "$REPORT_URL_PLACEHOLDER" ]; then
+        log "未設定 REPORT_URL（仍為預留值），略過電量回報"
+        return 0
+    fi
+    if [ ! -x "$CURL_BIN" ]; then
+        log "找不到 curl，略過電量回報"
+        return 0
+    fi
+
     bat=""
     if [ -n "$GASGAUGE_BIN" ]; then
         bat=$("$GASGAUGE_BIN" -s 2>/dev/null | tr -d '% ')
     fi
     case "$bat" in
-        ''|*[!0-9]*) bat="" ;;
+        ''|*[!0-9]*) log "無法取得有效電量（${bat:-空}），略過回報"; return 0 ;;
     esac
-    sync_time=$(TZ="$TZ_TW" date '+%m/%d %H:%M' 2>/dev/null)
+    if [ "$bat" -lt 0 ] || [ "$bat" -gt 100 ]; then
+        log "電量數值超出範圍（${bat}），略過回報"
+        return 0
+    fi
 
-    if [ -n "$bat" ] && [ "$bat" -le 15 ]; then
-        mode="low"
-        layout="low:${#bat}"
+    url="${REPORT_URL}&bat=${bat}"
+    if [ -s "$CA_BUNDLE" ]; then
+        out=$("$CURL_BIN" -sSL --max-time "$CURL_MAX_TIME" --cacert "$CA_BUNDLE" "$url" 2>&1)
     else
-        mode="normal"
-        bat_label="${bat:-?}"
-        layout="normal:${#bat_label}:${#sync_time}"
+        out=$("$CURL_BIN" -sSL --max-time "$CURL_MAX_TIME" "$url" 2>&1)
     fi
-
-    # 若疊印的文字位置或長度與上次不同（低電量 ↔ 一般、Bat 100% ↔ 85%），
-    # 且本輪沒有全刷，先用現有圖檔重刷一次白底，避免舊字殘留。
-    if [ "${REFRESHED_THIS_CYCLE:-0}" != "1" ] && [ -f "$OVERLAY_STATE_FILE" ]; then
-        prev=$(cat "$OVERLAY_STATE_FILE" 2>/dev/null)
-        if [ "$prev" != "$layout" ] && [ -f "$IMG_CUR" ]; then
-            log "疊印版面變更（$prev -> $layout），重刷現有畫面"
-            eips_cmd -c >/dev/null 2>&1
-            sleep 1
-            eips_cmd -g "$IMG_CUR" >/dev/null 2>&1
-            sleep 1
-        fi
-    fi
-
-    if [ "$mode" = "low" ]; then
-        eips_cmd 16 38 "!! LOW BATTERY (${bat}%) !!"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        log "已回報電量 ${bat}%（回應：${out}）"
     else
-        eips_cmd 2 38 "Sync: $sync_time"
-        eips_cmd 36 38 "Bat: ${bat:-?}%"
+        log "回報電量失敗（curl 結束碼 $rc）：${out}"
     fi
-    printf '%s' "$layout" > "$OVERLAY_STATE_FILE" 2>/dev/null
 }
 
 # ===== 下載、驗證、刷新 ===============================================
 
 process_download() {
-    local rc err_line new_md5 cur_md5 need_refresh reason screen_ok
+    local rc err_line new_md5 cur_md5 need_refresh reason
     rm -f "$IMG_TMP" "$HEADER_TMP" "$STATE_DIR/curl_error.log"
 
     if [ -s "$CA_BUNDLE" ]; then
@@ -309,7 +310,6 @@ process_download() {
         reason="每 ${FORCE_REFRESH_EVERY} 次定期全刷除殘影"
     fi
 
-    screen_ok=1
     if [ "$need_refresh" = "1" ]; then
         log "更新畫面（$reason）"
         eips_cmd -c
@@ -317,20 +317,14 @@ process_download() {
         if eips_cmd -g "$IMG_TMP"; then
             sleep 1
             mv -f "$IMG_TMP" "$IMG_CUR"
-            REFRESHED_THIS_CYCLE=1
             checks_since_refresh=0
         else
             log "eips -g 執行失敗（EIPS_BIN=${EIPS_BIN:-未找到}），保留舊圖"
-            screen_ok=0
             rm -f "$IMG_TMP"
         fi
     else
-        log "看板內容未變更（md5 $new_md5），僅更新底部疊印"
+        log "看板內容未變更（md5 $new_md5），無需重繪"
         rm -f "$IMG_TMP"
-    fi
-
-    if [ "$screen_ok" = "1" ]; then
-        overlay_status
     fi
     return 0
 }
@@ -428,7 +422,6 @@ main() {
 
     while :; do
         rotate_log
-        REFRESHED_THIS_CYCLE=0
 
         # 記錄充電／USB 狀態變化（診斷用）
         chg_raw=$(lipc-get-prop com.lab126.powerd isCharging 2>&1 | tr -d '\r\n')
@@ -455,6 +448,7 @@ main() {
         if wait_for_wifi; then
             log "Wi-Fi 已連線"
             process_download
+            report_battery
         else
             wlan_info=$(ifconfig wlan0 2>/dev/null | tr '\n' ' ' | cut -c1-140)
             log "Wi-Fi 連線逾時（等待 ${WIFI_WAIT_SEC} 秒），保留現有畫面；wlan0: ${wlan_info:-無輸出}"

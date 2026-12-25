@@ -9,13 +9,19 @@
  *
  * 指令碼屬性（專案設定 → 指令碼屬性）：
  *   APP_PIN           必填，4～6 位數 PIN（前端登入用）
- *   CSV_TOKEN         必填，隨機字串；GitHub Actions 透過 Web App 的 CSV 端點讀取資料：
+ *   CSV_TOKEN         必填，隨機字串；GitHub Actions 與 Kindle 透過 Web App 端點讀寫資料：
  *                       <WEB_APP_URL>?action=csv&sheet=tasks&key=<CSV_TOKEN>
  *                       <WEB_APP_URL>?action=csv&sheet=schedule&key=<CSV_TOKEN>
+ *                       <WEB_APP_URL>?action=report&key=<CSV_TOKEN>&bat=<0-100>
+ *                       <WEB_APP_URL>?action=status&key=<CSV_TOKEN>
  *   GH_TOKEN          選配，GitHub PAT（看板儲存庫 Actions: read and write），供「立即更新看板」按鈕使用
  *   GH_REPO           選配，owner/repo（看板專案所在的 GitHub 儲存庫）
  *   GH_WORKFLOW_ID    選配，workflow 檔名或 ID，預設 kindle-board.yml
  *   GH_REF            選配，dispatch 要執行的分支，預設 main
+ *
+ * 由 action=report 自動寫入的指令碼屬性（不需手動設定）：
+ *   KINDLE_BATTERY       Kindle 最近一次回報的電量（整數 0~100）
+ *   KINDLE_SYNCED_AT_MS  Kindle 最近一次回報的伺服器時間（毫秒 epoch），看板 Sync 時間即取自此值
  */
 
 var CODE_TZ_ = 'Asia/Taipei';
@@ -34,6 +40,16 @@ function doGet(e) {
   //   <WEB_APP_URL>?action=csv&sheet=schedule&key=<CSV_TOKEN>
   if (params.action === 'csv') {
     return codeServeCsv_(params);
+  }
+  // Kindle 更新腳本回報當下電量（伺服器時間即為該次同步時間）：
+  //   <WEB_APP_URL>?action=report&key=<CSV_TOKEN>&bat=<0-100>
+  if (params.action === 'report') {
+    return codeHandleBatteryReport_(params);
+  }
+  // 產圖流程讀取最近一次回報的電量與同步時間：
+  //   <WEB_APP_URL>?action=status&key=<CSV_TOKEN>
+  if (params.action === 'status') {
+    return codeServeStatus_(params);
   }
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('作業看板管理')
@@ -541,6 +557,61 @@ function codeFindFreeTaskRow_(sheet, col, lastCol) {
 /* =====================================================================
  * 唯讀 CSV 端點（doGet?action=csv，供 GitHub Actions 產圖引擎使用）
  * ===================================================================== */
+
+/**
+ * Kindle 回報電量：doGet?action=report&key=<CSV_TOKEN>&bat=<0-100>
+ * 寫入指令碼屬性 KINDLE_BATTERY 與 KINDLE_SYNCED_AT_MS（伺服器時間）。
+ * 成功回傳純文字 OK；金鑰錯誤回傳 Unauthorized；電量不合法回傳 Bad battery。
+ */
+function codeHandleBatteryReport_(params) {
+  var expected = getScriptProps_().getProperty('CSV_TOKEN');
+  var provided = String(params.key === null || params.key === undefined ? '' : params.key);
+  if (!expected || provided !== String(expected)) {
+    return ContentService.createTextOutput('Unauthorized').setMimeType(ContentService.MimeType.TEXT);
+  }
+  var raw = String(params.bat === null || params.bat === undefined ? '' : params.bat).trim();
+  var bat = Number(raw);
+  if (!raw || !isFinite(bat) || Math.floor(bat) !== bat || bat < 0 || bat > 100) {
+    return ContentService.createTextOutput('Bad battery').setMimeType(ContentService.MimeType.TEXT);
+  }
+  try {
+    var props = getScriptProps_();
+    props.setProperty('KINDLE_BATTERY', String(bat));
+    props.setProperty('KINDLE_SYNCED_AT_MS', String(Date.now()));
+    return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+  } catch (err) {
+    console.error('codeHandleBatteryReport_ failed: ' + (err && err.stack ? err.stack : err));
+    return ContentService.createTextOutput('Error').setMimeType(ContentService.MimeType.TEXT);
+  }
+}
+
+/**
+ * 產圖流程讀取 Kindle 狀態：doGet?action=status&key=<CSV_TOKEN>
+ * 回傳 JSON：{ ok: true, battery: <0-100 或 null>, syncedAtMs: <毫秒 epoch 或 null> }
+ */
+function codeServeStatus_(params) {
+  var expected = getScriptProps_().getProperty('CSV_TOKEN');
+  var provided = String(params.key === null || params.key === undefined ? '' : params.key);
+  if (!expected || provided !== String(expected)) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  try {
+    var props = getScriptProps_();
+    var batRaw = props.getProperty('KINDLE_BATTERY');
+    var msRaw = props.getProperty('KINDLE_SYNCED_AT_MS');
+    var bat = batRaw === null || batRaw === undefined || batRaw === '' ? null : Number(batRaw);
+    var ms = msRaw === null || msRaw === undefined || msRaw === '' ? null : Number(msRaw);
+    if (bat === null || isNaN(bat)) bat = null;
+    if (ms === null || isNaN(ms)) ms = null;
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, battery: bat, syncedAtMs: ms }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    console.error('codeServeStatus_ failed: ' + (err && err.stack ? err.stack : err));
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Error' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
 
 function codeServeCsv_(params) {
   var expected = getScriptProps_().getProperty('CSV_TOKEN');

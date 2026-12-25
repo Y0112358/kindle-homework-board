@@ -2,26 +2,31 @@
 
 把閒置的 **Kindle Paperwhite 1 (EY21, 韌體 5.6.1.1)** 改造成低功耗的作業與課表看板。
 **所有原始資料只存在 Google Sheets**：手機用 GAS Web App 網頁維護；GitHub Actions 透過 GAS 的
-CSV 端點讀取 Sheets，渲染成 758×1024 的 8-bit 灰階 PNG，僅在內容有變時推送到**看板專案自己的
-`board-assets` 分支**；Kindle 直接向 `raw.githubusercontent.com` 抓圖。
+CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染成 **1024×758 橫式黃金比例**看板，
+轉成 8-bit 灰階並旋轉為 758×1024 供 Kindle `eips -g` 顯示；天氣取自 **Open-Meteo（免金鑰）**；
+底部狀態列的 **Sync 時間與電量** 由雲端直接渲染（Kindle 每次更新時回報當時電量給 GAS）。
 **不需要另外建任何網站**（不使用 flymymind.com、也不需要 GitHub Pages / Docusaurus）。
 
-完整規格演進見 [SPEC.md](SPEC.md)；本次實作的完整紀錄、遇到的問題與解法、部署現況見 [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md)。
+規格書：[SPEC.md](SPEC.md)（初版直式）、[SPEC_Layout_kindle.md](SPEC_Layout_kindle.md)（橫式版面 v2，含 `board_template.svg`）。
+完整實作紀錄、遇到的問題與解法、部署現況見 [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md)。
 
 ```text
-手機瀏覽器 ──PIN──▶ Google Apps Script Web App（管理介面 + CSV 端點）
+手機瀏覽器 ──PIN──▶ Google Apps Script Web App（管理介面 + CSV / report / status 端點）
                               │
                               ▼
                      Google Sheets (Tasks / Schedule)   ← 唯一資料來源
                               │ ?action=csv&sheet=...&key=<CSV_TOKEN>
                               ▼
-        GitHub Actions（Python + Pillow, cron + 手動按鈕 dispatch）
-                              │ 僅 SHA-256 變更時 commit
+        GitHub Actions（Python: Jinja2 + resvg-py + Pillow, cron + 手動按鈕 dispatch）
+          ├─ Open-Meteo 天氣 → weather.json
+          ├─ GAS ?action=status → 上次回報的電量／同步時間
+          └─ 內容有變才 amend 單一 commit 並 force-push
+                              │
                               ▼
-        看板儲存庫 board-assets 分支：kindle/<TOKEN>/board.png
+        看板儲存庫 board-assets 分支：kindle/<TOKEN>/board.png（固定 1 個 commit）
                               │ HTTPS（raw.githubusercontent.com）
                               ▼
-                     Kindle Paperwhite 1（每小時喚醒抓圖）
+                     Kindle Paperwhite 1（每小時喚醒抓圖 → 回報電量 ?action=report）
 ```
 
 ## 目錄結構
@@ -29,20 +34,24 @@ CSV 端點讀取 Sheets，渲染成 758×1024 的 8-bit 灰階 PNG，僅在內�
 ```text
 ├── gas/
 │   ├── Setup.gs              # 一鍵建立工作表、樣式、驗證、條件格式、每日重置觸發器
-│   ├── Code.gs               # Web App 後端：PIN 驗證、CRUD API、CSV 端點、GitHub Dispatch
+│   ├── Code.gs               # Web App 後端：PIN 驗證、CRUD API、CSV / report / status 端點、GitHub Dispatch
 │   ├── Index.html            # 手機優先單頁管理介面（含「立即更新看板」按鈕）
 │   ├── appsscript.json       # GAS 資訊清單（V8、台北時區、Web App 執行身分與存取權）
 │   └── .clasp.json           # clasp 專案綁定（scriptId）
 ├── renderer/
-│   ├── render_board.py       # CSV → 758×1024 灰階 PNG
-│   ├── requirements.txt      # Pillow>=10.0.0（Windows 另需 tzdata）
-│   ├── fonts/                # NotoSansTC-Regular.otf / NotoSansTC-Bold.otf
-│   └── tests/                # unittest 單元測試 + mock CSV fixtures
+│   ├── render_board.py       # CSV + 天氣/Kindle 狀態 JSON → 1024×758 橫式 SVG → 758×1024 灰階 PNG
+│   ├── weather.py            # Open-Meteo 抓取與正規化（WMO 代碼 → 圖示類別／中文描述）
+│   ├── templates/board.svg.j2  # 橫式黃金比例 SVG 模板（5 種向量天氣圖示、課表、待辦、狀態列）
+│   ├── requirements.txt      # Pillow、Jinja2、resvg-py（Windows 另需 tzdata）
+│   ├── fonts/                # NotoSansTC-Regular / Medium / Bold OTF
+│   └── tests/                # unittest 單元測試（test_render_board.py、test_weather.py）
 ├── .github/workflows/
-│   └── kindle-board.yml      # 定時產圖、SHA-256 比對、推送 board-assets 分支
-└── kindle/
-    ├── update.sh             # Kindle 端喚醒／下載／刷新／疊印／休眠腳本
-    └── kual_extension/       # KUAL 啟動選單（config.xml、menu.json、start.sh、stop.sh）
+│   └── kindle-board.yml      # 定時產圖、天氣/狀態抓取、amend + force-push board-assets 分支
+├── kindle/
+│   ├── update.sh             # Kindle 端喚醒／下載／刷新／回報電量／休眠腳本
+│   └── kual_extension/       # KUAL 啟動選單（config.xml、menu.json、start.sh、stop.sh）
+├── board_template.svg        # 橫式版面視覺基準範本（1024×758）
+└── SPEC_Layout_kindle.md     # 橫式版面規格書
 ```
 
 ---
@@ -60,8 +69,8 @@ CSV 端點讀取 Sheets，渲染成 758×1024 的 8-bit 灰階 PNG，僅在內�
    - `appsscript.json`（**專案設定 → 顯示 appsscript.json 資訊清單檔案** 後可看到並編輯）
 4. 儲存。時區在 `appsscript.json` 已設為 `Asia/Taipei`。
 
-> 也可以用 clasp 一鍵完成第 1 步：在 `gas/` 目錄執行
-> `clasp create --type sheets --title "Kindle 作業看板" --rootDir .`，再 `clasp push`。
+> 也可以用 clasp 完成：在 `gas/` 目錄執行
+> `clasp create --type sheets --title "Kindle 作業看板" --rootDir .`（記得改回 `appsscript.json`），再 `clasp push --force`。
 
 ### 2. 設定指令碼屬性
 
@@ -70,12 +79,14 @@ CSV 端點讀取 Sheets，渲染成 758×1024 的 8-bit 灰階 PNG，僅在內�
 | 屬性 | 必填 | 說明 |
 | :--- | :---: | :--- |
 | `APP_PIN` | ✅ | 4～6 位數登入 PIN（例如 `2580`） |
-| `CSV_TOKEN` | ✅ | 隨機英數字字串（建議 16 字元以上）。GitHub Actions 透過 Web App 的 CSV 端點讀取資料時驗證用；與 `BOARD_PATH_TOKEN` 分開產生 |
+| `CSV_TOKEN` | ✅ | 隨機英數字字串（建議 16 字元以上）。GitHub Actions 讀 CSV／狀態、Kindle 回報電量時驗證用；與 `BOARD_PATH_TOKEN` 分開產生 |
 | `GH_TOKEN` | 推薦 | GitHub PAT，供網頁「立即更新看板」按鈕呼叫 workflow_dispatch。Fine-grained token 需給看板儲存庫 **Actions: Read and write**；classic token 需 `repo`（私人儲存庫再加 `workflow`） |
 | `GH_REPO` | 推薦 | 看板專案所在的 GitHub 儲存庫，格式 `owner/repo` |
 | `GH_WORKFLOW_ID` | 選配 | workflow 檔名或 ID，預設 `kindle-board.yml` |
 | `GH_REF` | 選配 | dispatch 要執行的分支，預設 `main`（需與實際預設分支一致） |
 | `ARCHIVE_AFTER_DAYS` | 選配 | 已完成任務超過幾天自動刪除，預設 `14`；設 `0` 或 `off` 停用自動封存 |
+
+> `KINDLE_BATTERY`、`KINDLE_SYNCED_AT_MS` 由 Kindle 回報端點自動寫入，不需手動設定。
 
 ### 3. 初始化工作表
 
@@ -94,28 +105,29 @@ CSV 端點讀取 Sheets，渲染成 758×1024 的 8-bit 灰階 PNG，僅在內�
    - **執行身分**：`我`（Execute as: Me）
    - **誰可以存取**：`任何人`（Anyone）
 3. 按 **部署** → 複製 **Web 應用程式 URL**（結尾為 `/exec`）。
-   - 用 clasp：`clasp deploy --description "v1"`，再以 `clasp list-deployments` 找到 deploymentId，
-     URL 為 `https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec`。
+   - 用 clasp：`clasp deploy --description "v1"`，再以 `clasp list-deployments` 找到 deploymentId。
+   - 之後改程式碼：`clasp push --force` → `clasp version "<說明>"` → `clasp update-deployment <deploymentId> -V <版本> -d "<說明>"`，URL 不變。
 4. 手機開啟該 URL → 輸入 `APP_PIN` → 可「加到主畫面」當作 App 捷徑。
    - 首次開啟會要求 PIN，通過後儲存在 `localStorage`，之後自動登入；按右上「登出」可清除。
    - 網頁上的 **⟳ 立即更新看板** 按鈕（固定在底部）會呼叫 `triggerBoardRender`，
      透過 GitHub API 立刻觸發產圖；30 秒冷卻防連點。需要先設定 `GH_TOKEN`／`GH_REPO`。
-   - 之後若修改程式碼：**部署 → 管理部署作業 → 編輯（鉛筆）→ 版本選「新版本」→ 部署**，URL 不變。
 
-### 5. CSV 端點（取代「發布到網路」）
+### 5. Web App 端點（`doGet`）
 
-GitHub Actions 產圖時直接向 Web App 要 CSV，資料仍即時來自 Google Sheets，**不需要**手動
-「檔案 → 共用 → 發布到網路」：
+所有端點都免另外「發布到網路」，資料即時來自 Google Sheets；`key` 與指令碼屬性 `CSV_TOKEN` 不符時拒絕：
 
 ```text
 Tasks CSV：    https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=csv&sheet=tasks&key=<CSV_TOKEN>
 Schedule CSV： https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=csv&sheet=schedule&key=<CSV_TOKEN>
+回報電量：     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=report&key=<CSV_TOKEN>&bat=<0-100>
+讀取狀態：     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=status&key=<CSV_TOKEN>
 ```
 
-- `key` 與指令碼屬性 `CSV_TOKEN` 不符時回傳 `Unauthorized`。
-- Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～5。
-- 日期以 `YYYY-MM-DD` 輸出、布林以 `TRUE`/`FALSE` 輸出，與 `renderer` 的解析規則一致。
-- 這兩個網址（含 `key`）要視為秘密，只放在 GitHub Secrets。
+- `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～5；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
+- `action=report`：Kindle 更新腳本每次連網時呼叫（`bat` 為 0～100 整數），GAS 寫入
+  `KINDLE_BATTERY` 與 `KINDLE_SYNCED_AT_MS`（伺服器時間），成功回傳純文字 `OK`。
+- `action=status`：回傳 JSON `{"ok":true,"battery":88,"syncedAtMs":1798...}`；尚未回報時兩者為 `null`。
+- 這四個網址（含 `key`）要視為秘密，只放在 GitHub Secrets 與 Kindle 的 `update.sh`。
 
 ---
 
@@ -128,8 +140,8 @@ Schedule CSV： https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=c
 
 | Secret | 說明 |
 | :--- | :--- |
-| `TASKS_CSV_URL` | 上一步的 Tasks CSV 端點網址（含 `key=<CSV_TOKEN>`） |
-| `SCHEDULE_CSV_URL` | 上一步的 Schedule CSV 端點網址（含 `key=<CSV_TOKEN>`） |
+| `TASKS_CSV_URL` | Tasks CSV 端點網址（含 `key=<CSV_TOKEN>`）；workflow 也由此推導 `action=status` 網址 |
+| `SCHEDULE_CSV_URL` | Schedule CSV 端點網址（含 `key=<CSV_TOKEN>`） |
 | `BOARD_PATH_TOKEN` | 隨機 **16 字元英數字**，組成隱藏路徑 `kindle/<TOKEN>/board.png`，同時要填入 `kindle/update.sh` 的 `BOARD_URL` |
 | `DEPLOY_PAT` | 選配。只有當看板儲存庫與要推送圖檔的儲存庫**不同**時才需要（對部署儲存庫需有 Contents 讀寫權限） |
 
@@ -146,6 +158,10 @@ openssl rand -hex 16      # CSV_TOKEN（32 字元，填入 GAS 指令碼屬性�
 | :--- | :--- | :--- |
 | `DEPLOY_REPO` | 目前儲存庫 | 要推送圖檔的儲存庫 `owner/repo` |
 | `DEPLOY_BRANCH` | `board-assets` | 存放 `kindle/<TOKEN>/board.png` 的獨立分支（不存在時 workflow 會自動建立孤兒分支） |
+| `BOARD_ROTATE` | `270` | 旋轉方向：`270`（順時針 90°，設計畫布左緣→直式影像頂端）或 `90`（逆時針 90°）；需與支架擺放方向一致 |
+| `BOARD_LEFT_MARGIN` | `40` | 最左側預留寬度；Kindle 原生狀態列仍啟用時用 `40`，停用 framework 狀態列後可設 `20`（規格書預設） |
+| `WEATHER_PLACE` | `新北市新莊區` | 氣象區顯示的地區名稱 |
+| `WEATHER_LAT` / `WEATHER_LON` | `25.036` / `121.446` | Open-Meteo 座標（新莊區） |
 
 - **預設（同儲存庫）**：不需要任何 Variable，使用內建 `GITHUB_TOKEN`（workflow 已宣告 `permissions: contents: write`；若無法 push，請到 **Settings → Actions → General → Workflow permissions** 開啟讀寫權限）。
 - 圖檔只會放在 `board-assets` 分支，不會動到 `main`，也不會觸發任何網站重建。
@@ -158,12 +174,14 @@ openssl rand -hex 16      # CSV_TOKEN（32 字元，填入 GAS 指令碼屬性�
    - `45 7-13 * * *` → 台灣時間 15:45、16:45、…、21:45
    - `0 22 * * *` → 台灣時間 06:00
    - 也支援 `workflow_dispatch`（GitHub 手動 Run workflow，或 GAS 網頁「立即更新看板」按鈕觸發）
-2. 安裝 Pillow、確認字型（`renderer/fonts/` 已內含 NotoSansTC OTF；缺少時自動下載）、執行單元測試。
-3. 執行 `python renderer/render_board.py` 產生 `/tmp/board.png`。
-4. 取得 `board-assets` 分支（不存在則建立），比對 `kindle/<TOKEN>/board.png` 的 SHA-256：
-   - **相同** → 直接結束，不產生任何 commit。
-   - **不同** → 只覆寫該檔並 commit / push（commit 訊息含 `[skip ci]`）。
-5. 驗證：
+2. 安裝 Pillow／Jinja2／resvg-py、確認三種字型 OTF（repo 已內含 Regular/Medium/Bold；缺檔才自動下載）、執行單元測試。
+3. 抓 **Open-Meteo** 天氣（免金鑰）到 `/tmp/weather.json`；抓取失敗時仍會產圖，氣象區顯示「尚無天氣資料」。
+4. 由 `TASKS_CSV_URL` 推導 `action=status` 端點，取得上次 Kindle 回報的電量／同步時間；失敗時 footer 顯示 `--%` 與 `--/-- --:--`。
+5. 執行 `python renderer/render_board.py`：輸出 `/tmp/board.png`（758×1024 L 灰階）與 `/tmp/board_preview.png`（1024×758 未旋轉預覽）。
+6. 發佈到 `board-assets` 分支（不存在則建立孤兒分支）：
+   - 與既有 `kindle/<TOKEN>/board.png` SHA-256 **相同** → 直接結束。
+   - **不同** → `git commit --amend --no-edit` + `git push --force`，分支永遠只保留 **1 個 commit**（因為 Sync 時間／電量／天氣會變動，不再讓歷史膨脹）。
+7. 驗證：
 
 ```bash
 curl -I "https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/<BOARD_PATH_TOKEN>/board.png"
@@ -171,8 +189,6 @@ curl -I "https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/<B
 ```
 
 > `raw.githubusercontent.com` 的快取時間約 5 分鐘；Kindle 為定時喚醒抓圖，會自然拿到最新版本。
-> 也可以在 GitHub **Actions → Kindle Board Render → Run workflow** 手動測試；
-> 連續執行兩次、資料未變時，第二次 log 會顯示「SHA-256 相同…跳過 commit 與 push」。
 
 ---
 
@@ -181,14 +197,19 @@ curl -I "https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/<B
 ```bash
 pip install -r renderer/requirements.txt
 
-# 單元測試（標準庫 unittest，共 33 項）
+# 單元測試（標準庫 unittest，共 89 項）
 python -m unittest discover -s renderer/tests -p "test_*.py" -v
 
-# 用 mock CSV 產生範例 PNG（--now 僅供預覽，正式執行使用當下台北時間）
+# 抓天氣 JSON（可選；不給 WEATHER_JSON_PATH 時看板顯示「尚無天氣資料」）
+python renderer/weather.py --output dist/weather.json
+
+# 用 mock CSV 產生預覽圖（1024×758）與 Kindle 圖（758×1024）；--now 僅供預覽
 python renderer/render_board.py \
   --tasks-file renderer/tests/fixtures/tasks_sample.csv \
   --schedule-file renderer/tests/fixtures/schedule_sample.csv \
-  --output dist/sample_board.png \
+  --weather-file dist/weather.json \
+  --preview dist/preview.png \
+  --output dist/board.png \
   --now 2026-12-21T15:59
 ```
 
@@ -198,24 +219,44 @@ python renderer/render_board.py \
 export TASKS_CSV_URL="https://script.google.com/macros/s/.../exec?action=csv&sheet=tasks&key=..."
 export SCHEDULE_CSV_URL="https://script.google.com/macros/s/.../exec?action=csv&sheet=schedule&key=..."
 export OUTPUT_PATH="dist/board.png"
-# 可選：FONT_BOLD_PATH、FONT_REGULAR_PATH；未設定時自動找 renderer/fonts 或系統字型
+export PREVIEW_PATH="dist/preview.png"                # 選配
+export WEATHER_JSON_PATH="dist/weather.json"         # 選配
+export KINDLE_STATUS_JSON_PATH="dist/status.json"    # 選配
+export BOARD_ROTATE="270"                            # 90 或 270（預設 270）
+export BOARD_LEFT_MARGIN="40"                        # 預設 40（Kindle 狀態列啟用時）
+# 選配：FONT_BOLD_PATH / FONT_MEDIUM_PATH / FONT_REGULAR_PATH；未設定時找 renderer/fonts 或系統字型
 python renderer/render_board.py
 ```
 
-`renderer/fonts/` 已放置 `NotoSansTC-Regular.otf` 與 `NotoSansTC-Bold.otf`
+`renderer/fonts/` 已放置 `NotoSansTC-Regular.otf`、`NotoSansTC-Medium.otf`、`NotoSansTC-Bold.otf`
 （來源：<https://github.com/notofonts/noto-cjk>，SIL Open Font License 1.1）。
 
-版面規則摘要：
+狀態 JSON（`KINDLE_STATUS_JSON_PATH`）格式：
+`{"ok": true, "battery": 88, "syncedAtMs": 1798174084462}`（`battery` 0–100、`syncedAtMs` 毫秒 epoch；
+缺失時顯示 `--%` 與 `Sync: --/-- --:--`）。
 
-- 頂部狀態列保留區（y 0–20）：Kindle 原生狀態列（時鐘／電量／Wi-Fi）會被 framework 重繪在畫面最上方；
-  頂部 20px 為黑底（與 Header 連成一條），日期／已完成文字從 y=20 以下開始排版避免被覆蓋（`TOP_MARGIN` 可調）。
-- Header（y 0–104）：黑底白字，左側 `YYYY/MM/DD (週X)`、右側 `已完成 X / Y`（不印執行時間，確保雜湊穩定）。
-- 任務（y 104–650）：字型 Bold 34px、備註 Regular 24px、行高 46px、項目間距 12px、核取方塊 32px；
-  最多 10 筆，超過或高度不足時底部顯示 `...尚有 N 項未顯示`；
-  單行任務的短備註放右側，長備註或兩行任務的備註放次行；已完成的核取方塊實心打勾、文字深灰加刪除線。
-- 課表（y 650–976）：16:00 前顯示今日課表、週一～週四 16:00 後顯示明日課表、
-  週五 16:00 後與週末顯示下週一課表；7 節科目為 4+3 兩列網格；y 860–966 為必帶物品黑底白字框。
-- Footer（y 976–1024）：保持純白，留給 Kindle 以 `eips` 疊印 `Sync` 與 `Bat`。
+版面規則摘要（橫式 1024×758，依 `LEFT_MARGIN` 參數化；下列座標為 `LEFT_MARGIN=20` 的 SPEC 範本值）：
+
+- **黃金比例分割**：左欄 x 20–404（氣象 y 0–272、課表 y 272–712）、右欄 x 404–1024（待辦 y 0–712）、
+  底部狀態列 y 712–758；主分隔虛線 x=404（y 20–712，2px、8 6）、左欄水平虛線 y=272（1.5px、5 5）。
+  `LEFT_MARGIN=40` 時左欄相應內縮（split x=416、左欄內容 x 64–392）。
+- **氣象區**：地區 16 Bold＋`[今日]`（白底黑框，<16:00）／`[明日]`（黑底白字，≥16:00）；
+  5 種向量圖示（晴／多雲／陰／雨／雷雨 96×85）；描述 20 Bold、高低溫 44 Bold（如 `16°–24°C`）、
+  體感 16 Medium；最高降雨機率（水滴＋24 Bold %）；204×40 膠囊：降雨機率 ≥40% 黑底「建議攜帶雨具」，
+  否則白底黑框「注意保暖外套」（最低溫 <16°C）或「降雨機率低」。
+- **課表區**：標題 26 Bold（今日課表／明日課表／下週一課表）＋星期徽章 56×28（依標題實際寬度動態定位）；
+  1–7 節：28×28 數字徽章＋科目 24 Medium，≤5 節行高 42、6–7 節行高 34（7 節結束於 y=572，不碰到 y=592 的必帶物品框）；
+  必帶物品框 336×96：非空為 `#1A1A1A` 底＋「必帶物品提醒」16 `#CCC`＋白 22 Bold 最多 2 行；空為虛線框「無特別攜帶物品」。
+- **待辦區**：日期 44 Bold＋`(五)` 30 Bold；右側 `已完成 X / Y` 18 Bold＋進度條 160×12；分隔線 3px y=104；
+  「待辦事項」24 Bold＋「尚有 N 項未完成」16 Medium；列高固定（1–7 筆 76px、8 筆 66px、9 筆 59px，
+  >9 筆縮為 57px 顯示前 8 筆＋`...尚有 N 項未顯示`），字型與元件隨列高等比例縮小；
+  列狀態：一般（28×28 空心框、64×32 淺灰科目膠囊、任務 26 Bold、右對齊備註 18 Medium）、
+  逾期（黑底白字「逾期」膠囊、任務前綴 `[科目]`）、已完成（`#555` 打勾實心框、灰字、膠囊、刪除線）；
+  長標題與備註以「…」截斷。
+- **底部狀態列**：左側 `Open-Meteo · Google Sheets` 15 Regular `#666`；右側 `Sync: MM/DD HH:MM` 18 Medium、
+  向量電池 34×18＋百分比 18 Bold（由雲端直接渲染，Kindle 端不再用 eips 疊印）。
+- **輸出**：預覽圖 1024×758、Kindle 圖 758×1024，皆為 mode `L`、8-bit 灰階、無 alpha；
+  `BOARD_ROTATE=270`（預設，順時針 90°）會把設計畫布左緣轉到直式影像頂端，對應 Kindle 原生狀態列位置。
 
 ---
 
@@ -224,18 +265,18 @@ python renderer/render_board.py
 ### 前置
 
 - Kindle Paperwhite 1 已越獄，並安裝 KUAL 與 MRPI。
-- 已把適用 ARMv7 (`armel`)、靜態編譯且支援 TLS 1.2+ 的 `curl` 放到 `/mnt/us/bin/curl`
-  （可用 `/mnt/us/bin/curl -V` 與 `-I https://raw.githubusercontent.com/.../board.png` 確認）。
+- 已把適用 ARMv7 (`armel`)、靜態編譯且支援 TLS 1.2+ 的 `curl` 放到 `/mnt/us/bin/curl`，
+  以及現代根憑證包 `/mnt/us/bin/ca-bundle.crt`。
 - 螢幕保護程式：`update.sh` 啟動時會執行
-  `lipc-set-prop com.lab126.powerd preventScreenSaver 1`，`stop.sh` 會還原為 0（也可先以 `~ds` 停用）。
+  `lipc-set-prop com.lab126.powerd preventScreenSaver 1`，`stop.sh` 會還原為 0。
 
 ### 複製檔案
 
 ```sh
 mkdir -p /mnt/us/dashboard /mnt/us/extensions/homework-board
 
-# 1) 更新腳本（先編輯 BOARD_URL，換掉 REPLACE_GITHUB_OWNER、REPLACE_GITHUB_REPO、
-#    REPLACE_WITH_16_CHAR_TOKEN，或直接使用部署時已填好的版本）
+# 1) 更新腳本：先編輯 BOARD_URL 與 REPORT_URL（換掉 REPLACE_* 預留值），
+#    或直接使用部署時已填好的版本（kindle_jailbreak_work/kindle_deploy/update.sh）
 cp update.sh /mnt/us/dashboard/update.sh
 
 # 2) KUAL 擴充選單
@@ -247,11 +288,13 @@ chmod +x /mnt/us/dashboard/update.sh /mnt/us/extensions/homework-board/*.sh
 ```
 
 > 檔案必須是 Unix LF 換行；若在 Windows 編輯過，請先轉成 LF 再複製到 Kindle。
+> 更新 `update.sh` 後要在 KUAL 重新按 **Start Homework Board**（`start.sh` 會先殺掉舊的迴圈程序再啟動新腳本）。
 
-`BOARD_URL` 範例：
+`update.sh` 內兩個網址：
 
 ```sh
 BOARD_URL="https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/<BOARD_PATH_TOKEN>/board.png"
+REPORT_URL="<WEB_APP_URL>?action=report&key=<CSV_TOKEN>"
 ```
 
 ### 使用
@@ -259,12 +302,13 @@ BOARD_URL="https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/
 1. 開啟 KUAL → **Homework Board**：
    - **Start Homework Board**：背景啟動 `/mnt/us/dashboard/update.sh`，PID 寫入 `/tmp/board.pid`。
    - **Stop Homework Board**：依 PID 終止腳本、清除喚醒鬧鐘並恢復螢幕保護程式。
-2. 除錯：`tail -f /mnt/us/dashboard/update.log`；目前畫面圖檔快取在 `/mnt/us/dashboard/board_cur.png`。
+2. 除錯：`tail -f /mnt/us/dashboard/update.log`；目前畫面圖檔快取在 `/mnt/us/dashboard/board_cur.png`；
+   每次下載原始檔保留在 `/mnt/us/dashboard/last_download.bin`。
 3. 每次週期流程：
-   - 開 Wi-Fi → 最多等 30 秒取得 IP（逾時保留目前畫面）。
-   - `curl -sSL --max-time 20 -D headers -o /tmp/board_new.png "$BOARD_URL"`，以回應的 `Date:` 標頭校準時鐘。
+   - 開 Wi-Fi → 最多等 60 秒取得 IP（期間每 10 秒重送 `wirelessEnable 1`；逾時保留目前畫面）。
+   - `curl -sSL --max-time 20 --cacert ... -D headers -o /tmp/board_new.png "$BOARD_URL"`，以回應的 `Date:` 標頭校準時鐘。
    - 驗證檔案 > 5000 bytes 且前 8 bytes 為 PNG 檔頭 → 比對 md5；有變更或每 4 次成功連線才 `eips -c` + `eips -g` 全刷。
-   - 以 `eips` 在第 38 列疊印 `Sync: MM/DD HH:MM`（col 2）、`Bat: XX%`（col 36），電量 ≤ 15% 改印置中警告。
+   - 以 `gasgauge-info -s` 讀取目前電量，呼叫 `REPORT_URL&bat=XX` 回報 GAS（伺服器時間即看板顯示的 Sync 時間）。
    - 關閉 Wi-Fi，依台灣時間休眠：
      | 時段 | 睡眠方式 |
      | :--- | :--- |
@@ -273,4 +317,6 @@ BOARD_URL="https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/
      | 22:00–05:59 | 睡到下一個 06:15 |
      | 08:00–14:59 | 規格外緩衝：睡到當日 15:55 |
    - 執行 `rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC"`，醒來後等 3 秒進入下一輪。
+   - USB 接電腦或接充電器（`isCharging=1`）時不連網、不休眠，每 20 秒待命；拔線後恢復。
 4. 斷網測試：關閉 Wi-Fi 或填錯 URL 時，log 會記錄逾時／錯誤，畫面維持不變並照常 `rtcwake` 休眠，不會卡死。
+   電量回報失敗只寫 log，不影響刷圖與休眠。

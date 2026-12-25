@@ -63,6 +63,8 @@ jobs:
           }
           fetch_font renderer/fonts/NotoSansTC-Regular.otf \
             "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/TC/NotoSansTC-Regular.otf"
+          fetch_font renderer/fonts/NotoSansTC-Medium.otf \
+            "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/TC/NotoSansTC-Medium.otf"
           fetch_font renderer/fonts/NotoSansTC-Bold.otf \
             "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/TC/NotoSansTC-Bold.otf"
           ls -l renderer/fonts
@@ -70,14 +72,62 @@ jobs:
       - name: Run renderer unit tests
         run: python -m unittest discover -s renderer/tests -p "test_*.py" -v
 
+      - name: Fetch weather (Open-Meteo)
+        env:
+          WEATHER_PLACE: ${{ vars.WEATHER_PLACE || '新北市新莊區' }}
+          WEATHER_LAT: ${{ vars.WEATHER_LAT || '25.036' }}
+          WEATHER_LON: ${{ vars.WEATHER_LON || '121.446' }}
+        run: |
+          set -euo pipefail
+          python renderer/weather.py --output /tmp/weather.json \
+            || { echo "::warning::Open-Meteo 天氣抓取失敗，看板將顯示「尚無天氣資料」"; echo '{"available": false, "days": {}}' > /tmp/weather.json; }
+          cat /tmp/weather.json
+
+      - name: Fetch Kindle status (battery / last sync)
+        run: |
+          set -euo pipefail
+          # TASKS_CSV_URL 形如 <WEB_APP_URL>?action=csv&sheet=tasks&key=<CSV_TOKEN>
+          # → 換成 <WEB_APP_URL>?key=<CSV_TOKEN>&action=status 讀取最近一次電量回報
+          STATUS_URL=$(python - <<'PY'
+          import os, urllib.parse
+          u = urllib.parse.urlsplit(os.environ["TASKS_CSV_URL"])
+          q = urllib.parse.parse_qs(u.query)
+          key = (q.get("key") or [""])[0]
+          print(urllib.parse.urlunsplit((u.scheme, u.netloc, u.path,
+              urllib.parse.urlencode({"action": "status", "key": key}), "")))
+          PY
+          )
+          echo '{}' > /tmp/kindle_status.json
+          if curl -fsSL --retry 2 --retry-delay 2 --max-time 20 "$STATUS_URL" -o /tmp/kindle_status.json; then
+            python - <<'PY' || echo '{}' > /tmp/kindle_status.json
+          import json
+          d = json.load(open("/tmp/kindle_status.json", encoding="utf-8"))
+          if not isinstance(d, dict) or not d.get("ok"):
+              raise SystemExit(1)
+          print(f"Kindle status: battery={d.get('battery')} syncedAtMs={d.get('syncedAtMs')}")
+          PY
+          else
+            echo "::warning::無法取得 Kindle 狀態（電量／同步時間），看板將顯示 --% 與 --/-- --:--"
+            echo '{}' > /tmp/kindle_status.json
+          fi
+
       - name: Render board PNG
         env:
           FONT_BOLD_PATH: renderer/fonts/NotoSansTC-Bold.otf
+          FONT_MEDIUM_PATH: renderer/fonts/NotoSansTC-Medium.otf
           FONT_REGULAR_PATH: renderer/fonts/NotoSansTC-Regular.otf
+          WEATHER_JSON_PATH: /tmp/weather.json
+          KINDLE_STATUS_JSON_PATH: /tmp/kindle_status.json
           OUTPUT_PATH: /tmp/board.png
+          PREVIEW_PATH: /tmp/board_preview.png
+          # 旋轉方向與最左側預留寬度（Kindle 原生狀態列仍啟用時 LEFT_MARGIN=40；停用後可設 20）
+          BOARD_ROTATE: ${{ vars.BOARD_ROTATE || '270' }}
+          BOARD_LEFT_MARGIN: ${{ vars.BOARD_LEFT_MARGIN || '40' }}
         run: python renderer/render_board.py
 
-      - name: Publish only when SHA-256 changed
+      - name: Publish board.png (amend single commit and force-push)
+        # 由於 Sync 時間與電量會隨每次回報變動，board-assets 分支固定只保留單一 commit：
+        # 內容有變時用 git commit --amend 改寫該 commit 並 force-push，避免歷史不斷膨脹。
         env:
           DEPLOY_TOKEN: ${{ secrets.DEPLOY_PAT || secrets.GITHUB_TOKEN }}
         run: |
@@ -96,28 +146,27 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          mkdir -p "$(dirname "$REL")"
           if git ls-remote --exit-code --heads origin "$DEPLOY_BRANCH" >/dev/null 2>&1; then
             git fetch -q --depth 1 origin "$DEPLOY_BRANCH"
             git checkout -q -B "$DEPLOY_BRANCH" FETCH_HEAD
+            if [ -f "$REL" ] && \
+               [ "$(sha256sum "$SRC" | cut -d' ' -f1)" = "$(sha256sum "$REL" | cut -d' ' -f1)" ]; then
+              echo "SHA-256 相同：看板內容未變更，跳過 commit 與 push。"
+              exit 0
+            fi
+            cp "$SRC" "$REL"
+            git add "$REL"
+            git commit -q --amend --no-edit
+            git push -q --force origin "HEAD:${DEPLOY_BRANCH}"
+            echo "已更新（amend 單一 commit + force-push）${DEPLOY_REPO} 分支 ${DEPLOY_BRANCH} 的 ${REL}"
           else
             echo "部署分支 $DEPLOY_BRANCH 尚不存在，建立孤兒分支。"
             git checkout -q --orphan "$DEPLOY_BRANCH"
+            cp "$SRC" "$REL"
+            git add "$REL"
+            git commit -q -m "chore(kindle): update board.png [skip ci]"
+            git push -q origin "HEAD:${DEPLOY_BRANCH}"
+            echo "已建立 ${DEPLOY_REPO} 分支 ${DEPLOY_BRANCH} 的 ${REL}"
           fi
-
-          if [ -f "$REL" ] && \
-             [ "$(sha256sum "$SRC" | cut -d' ' -f1)" = "$(sha256sum "$REL" | cut -d' ' -f1)" ]; then
-            echo "SHA-256 相同：看板內容未變更，跳過 commit 與 push。"
-            exit 0
-          fi
-
-          mkdir -p "$(dirname "$REL")"
-          cp "$SRC" "$REL"
-          git add "$REL"
-          if git diff --cached --quiet; then
-            echo "沒有可提交的變更，結束。"
-            exit 0
-          fi
-          git commit -q -m "chore(kindle): update board.png [skip ci]"
-          git push -q origin "HEAD:${DEPLOY_BRANCH}"
-          echo "已更新 ${DEPLOY_REPO} 分支 ${DEPLOY_BRANCH} 的 ${REL}"
           echo "看板網址：https://raw.githubusercontent.com/${DEPLOY_REPO}/${DEPLOY_BRANCH}/${REL}"

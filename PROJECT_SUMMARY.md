@@ -1,7 +1,7 @@
 # Kindle Paperwhite 1 作業與課表看板 — 專案總結（實作紀錄與踩雷筆記）
 
 > 目的：記錄這個專案實際做了什麼、遇到哪些問題、如何解決，作為下次做類似專案（舊裝置改造、GAS + GitHub Actions + 電子紙終端）的參考。
-> 最後更新：2026-12-20（深夜）。**本文件不含任何 PIN／token／金鑰**；秘密都放在 GAS 指令碼屬性與本機 `kindle_jailbreak_work/deploy.env`。
+> 最後更新：2026-12-25（新增 §8 橫式黃金比例版面 v2）。**本文件不含任何 PIN／token／金鑰**；秘密都放在 GAS 指令碼屬性與本機 `kindle_jailbreak_work/deploy.env`。
 
 ---
 

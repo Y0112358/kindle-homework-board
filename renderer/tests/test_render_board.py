@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -30,6 +31,7 @@ TASKS_CSV = FIXTURES / "tasks_sample.csv"
 SCHEDULE_CSV = FIXTURES / "schedule_sample.csv"
 
 TZ = rb.TZ_TAIPEI
+SEVEN_PERIODS = "國語/數學/英語/自然/體育/社團/自習"
 
 
 def _make_task(
@@ -45,8 +47,80 @@ def _make_task(
     return rb.BoardTask(due=parsed, category=category, task=task, note=note, done=done, order=order)
 
 
+def _make_display(
+    task: str,
+    category: str = "數學",
+    note: str = "",
+    done: bool = False,
+    overdue: bool = False,
+    order: int = 0,
+) -> rb.DisplayTask:
+    return rb.DisplayTask(
+        category=category,
+        task=task,
+        note=note,
+        done=done,
+        overdue=overdue,
+        rank=1,
+        due=date(2026, 12, 21),
+        order=order,
+    )
+
+
+def _ms_taipei(y: int, m: int, d: int, hh: int, mm: int) -> int:
+    return int(datetime(y, m, d, hh, mm, tzinfo=TZ).timestamp() * 1000)
+
+
+def _sample_status() -> dict:
+    return {"ok": True, "battery": 88, "syncedAtMs": _ms_taipei(2026, 12, 25, 11, 31)}
+
+
+def _sample_weather() -> dict:
+    return {
+        "available": True,
+        "source": "Open-Meteo",
+        "place": "新北市新莊區",
+        "days": {
+            "2026-12-21": {
+                "code": 63,
+                "category": "rain",
+                "description": "陣雨",
+                "tmin": 16,
+                "tmax": 24,
+                "feels_min": 15,
+                "feels_max": 23,
+                "pop": 70,
+            },
+            "2026-12-22": {
+                "code": 0,
+                "category": "clear",
+                "description": "晴朗",
+                "tmin": 17,
+                "tmax": 26,
+                "feels_min": 16,
+                "feels_max": 27,
+                "pop": 10,
+            },
+            "2026-12-23": {
+                "code": 3,
+                "category": "overcast",
+                "description": "陰",
+                "tmin": 15,
+                "tmax": 20,
+                "feels_min": 14,
+                "feels_max": 19,
+                "pop": 20,
+            },
+        },
+    }
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _renderer(left_margin: int = rb.DEFAULT_LEFT_MARGIN) -> rb.BoardRenderer:
+    return rb.BoardRenderer(left_margin=left_margin)
 
 
 class DateParsingTests(unittest.TestCase):
@@ -173,22 +247,22 @@ class ScheduleSelectionTests(unittest.TestCase):
     def test_weekday_before_16_shows_today(self):
         monday = date(2026, 12, 21)
         self.assertEqual(monday.isoweekday(), 1)
-        self.assertEqual(rb.select_schedule(monday, time(8, 0)), (1, "今日課表 (週一)"))
-        self.assertEqual(rb.select_schedule(monday, time(15, 59)), (1, "今日課表 (週一)"))
+        self.assertEqual(rb.select_schedule(monday, time(8, 0)), (1, "今日課表"))
+        self.assertEqual(rb.select_schedule(monday, time(15, 59)), (1, "今日課表"))
 
     def test_weekday_at_or_after_16_shows_tomorrow(self):
         monday = date(2026, 12, 21)
-        self.assertEqual(rb.select_schedule(monday, time(16, 0)), (2, "明日課表 (週二)"))
-        self.assertEqual(rb.select_schedule(monday, time(16, 1)), (2, "明日課表 (週二)"))
+        self.assertEqual(rb.select_schedule(monday, time(16, 0)), (2, "明日課表"))
+        self.assertEqual(rb.select_schedule(monday, time(16, 1)), (2, "明日課表"))
         # 接受 datetime 物件
-        self.assertEqual(rb.select_schedule(monday, datetime(2026, 12, 21, 16, 1)), (2, "明日課表 (週二)"))
+        self.assertEqual(rb.select_schedule(monday, datetime(2026, 12, 21, 16, 1)), (2, "明日課表"))
         # 週四 16:00 後顯示週五
-        self.assertEqual(rb.select_schedule(date(2026, 12, 24), time(18, 30)), (5, "明日課表 (週五)"))
+        self.assertEqual(rb.select_schedule(date(2026, 12, 24), time(18, 30)), (5, "明日課表"))
 
     def test_friday_after_16_weekend_shows_next_monday(self):
         friday = date(2026, 12, 25)
         self.assertEqual(friday.isoweekday(), 5)
-        self.assertEqual(rb.select_schedule(friday, time(15, 59)), (5, "今日課表 (週五)"))
+        self.assertEqual(rb.select_schedule(friday, time(15, 59)), (5, "今日課表"))
         self.assertEqual(rb.select_schedule(friday, time(16, 5)), (1, "下週一課表"))
 
         saturday = date(2026, 12, 26)
@@ -216,51 +290,93 @@ class ScheduleSelectionTests(unittest.TestCase):
         self.assertEqual(len(rb.split_periods(many)), 7)
 
 
+class GeometryTests(unittest.TestCase):
+    def test_left_margin_geometry_matches_spec_template_at_20(self):
+        g = rb.compute_geometry(20)
+        self.assertEqual((g.split_x, g.lx, g.lr, g.lw), (404, 44, 380, 336))
+        self.assertEqual((g.rx, g.rr, g.rw), (434, 994, 560))
+
+    def test_left_margin_40_geometry(self):
+        g = rb.compute_geometry(40)
+        self.assertEqual((g.split_x, g.lx, g.lr, g.lw), (416, 64, 392, 328))
+        self.assertEqual((g.rx, g.rr, g.rw), (446, 994, 548))
+
+    def test_normalize_left_margin(self):
+        self.assertEqual(rb.normalize_left_margin(None), rb.DEFAULT_LEFT_MARGIN)
+        self.assertEqual(rb.normalize_left_margin(""), rb.DEFAULT_LEFT_MARGIN)
+        self.assertEqual(rb.normalize_left_margin("20"), 20)
+        self.assertEqual(rb.normalize_left_margin(40), 40)
+        for bad in ("abc", -1, 201):
+            with self.assertRaises(ValueError):
+                rb.normalize_left_margin(bad)
+
+    def test_normalize_rotate(self):
+        self.assertEqual(rb.normalize_rotate(None), 270)
+        self.assertEqual(rb.normalize_rotate(""), 270)
+        self.assertEqual(rb.normalize_rotate("270"), 270)
+        self.assertEqual(rb.normalize_rotate("90"), 90)
+        self.assertEqual(rb.normalize_rotate(270), 270)
+        self.assertEqual(rb.normalize_rotate("ROTATE_90"), 90)
+        for bad in ("180", "0", "abc"):
+            with self.assertRaises(ValueError):
+                rb.normalize_rotate(bad)
+
+    def test_renderer_uses_left_margin(self):
+        with mock.patch.dict(os.environ, {"BOARD_LEFT_MARGIN": ""}):
+            default_renderer = rb.BoardRenderer()
+        self.assertEqual(default_renderer.left_margin, rb.DEFAULT_LEFT_MARGIN)
+        self.assertEqual(default_renderer.split_x, 416)
+        r20 = rb.BoardRenderer(left_margin=20)
+        self.assertEqual(r20.geometry, rb.compute_geometry(20))
+        self.assertEqual(r20.lr, 380)
+        self.assertEqual(r20.rw, 560)
+
+
 class TextWrappingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.renderer = rb.BoardRenderer()
+        cls.renderer = _renderer(20)
+        cls.f_task = cls.renderer._font("bold", 26)
+        cls.f_note = cls.renderer._font("medium", 18)
 
     def test_long_chinese_text_wraps_to_at_most_two_lines_with_ellipsis(self):
         long_text = "國語第 8 課生字造詞" * 12
         lines = rb.wrap_text(
-            long_text, self.renderer.f_task, rb.TEXT_WIDTH, rb.MAX_TASK_LINES, initial_prefix="[國語] "
+            long_text, self.f_task, 400, 2, initial_prefix="[國語] "
         )
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("[國語] "))
         self.assertTrue(lines[-1].endswith("…"))
         for line in lines:
-            self.assertLessEqual(self.renderer.f_task.getlength(line), rb.TEXT_WIDTH + 0.01)
+            self.assertLessEqual(self.f_task.getlength(line), 400 + 0.01)
 
     def test_explicit_newlines_are_preserved(self):
-        lines = rb.wrap_text("第一行\n第二行", self.renderer.f_task, rb.TEXT_WIDTH, 3)
+        lines = rb.wrap_text("第一行\n第二行", self.f_task, 400, 3)
         self.assertEqual(lines, ["第一行", "第二行"])
 
     def test_more_than_two_explicit_lines_get_truncated(self):
-        lines = rb.wrap_text("一\n二\n三\n四", self.renderer.f_task, rb.TEXT_WIDTH, 2)
+        lines = rb.wrap_text("一\n二\n三\n四", self.f_task, 400, 2)
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[1].startswith("二"))
         self.assertTrue(lines[1].endswith("…"))
 
     def test_long_ascii_token_is_split_by_character(self):
-        lines = rb.wrap_text("A" * 200, self.renderer.f_task, rb.TEXT_WIDTH, 2)
+        lines = rb.wrap_text("A" * 200, self.f_task, 400, 2)
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[-1].endswith("…"))
         for line in lines:
-            self.assertLessEqual(self.renderer.f_task.getlength(line), rb.TEXT_WIDTH + 0.01)
+            self.assertLessEqual(self.f_task.getlength(line), 400 + 0.01)
 
     def test_prefix_is_not_split_across_lines(self):
-        lines = rb.wrap_text(
-            "測" * 100, self.renderer.f_task, rb.TEXT_WIDTH, 2, initial_prefix="[逾期] [自然] "
-        )
+        lines = rb.wrap_text("測" * 100, self.f_task, 400, 2, initial_prefix="[逾期] [自然] ")
         self.assertTrue(lines[0].startswith("[逾期] [自然] "))
 
     def test_truncate_to_width(self):
         long_note = "需簽名" * 60
-        short = rb.truncate_to_width(long_note, self.renderer.f_note, rb.TEXT_WIDTH)
+        short = rb.truncate_to_width(long_note, self.f_note, 300)
         self.assertTrue(short.endswith("…"))
-        self.assertLessEqual(self.renderer.f_note.getlength(short), rb.TEXT_WIDTH + 0.01)
-        self.assertEqual(rb.truncate_to_width("20min", self.renderer.f_note, rb.TEXT_WIDTH), "20min")
+        self.assertLessEqual(self.f_note.getlength(short), 300 + 0.01)
+        self.assertEqual(rb.truncate_to_width("20min", self.f_note, 300), "20min")
 
     def test_fit_with_ellipsis_measures_the_combined_string(self):
         # 模擬 Linux FreeType 下「字串接上省略號」的實際寬度與個別量測相加不同
@@ -276,193 +392,548 @@ class TextWrappingTests(unittest.TestCase):
         self.assertEqual(len(out) - 1, 36)
 
 
+class WeatherPanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.renderer = _renderer(20)
+        cls.weather = _sample_weather()
+
+    def test_before_16_shows_today_white_badge(self):
+        w = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
+        self.assertEqual(w["label"], "今日")
+        self.assertFalse(w["night"])
+        self.assertTrue(w["has_data"])
+        self.assertEqual(w["icon"], "rain")
+        self.assertEqual(w["desc"], "陣雨")
+        self.assertEqual(w["temp_text"], "16°–24°C")
+        self.assertEqual(w["feels_text"], "體感 15°–23°C")
+        self.assertEqual(w["pop_text"], "70%")
+        self.assertEqual(w["advice_text"], "建議攜帶雨具")
+        self.assertTrue(w["advice_emphasis"])
+        self.assertTrue(w["show_advice"])
+        # margin 20：膠囊位置與 SPEC 範本一致（x=176）
+        self.assertEqual(w["pill_x"], 176)
+        self.assertEqual(w["badge_x"], 316)
+
+    def test_at_16_shows_tomorrow_black_badge(self):
+        at_16 = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 21, 16, 0, tzinfo=TZ))
+        self.assertEqual(at_16["label"], "明日")
+        self.assertTrue(at_16["night"])
+        self.assertEqual(at_16["icon"], "clear")
+        self.assertEqual(at_16["desc"], "晴朗")
+        self.assertEqual(at_16["temp_text"], "17°–26°C")
+        self.assertEqual(at_16["pop_text"], "10%")
+        self.assertEqual(at_16["advice_text"], "降雨機率低")
+        self.assertFalse(at_16["advice_emphasis"])
+        self.assertTrue(at_16["show_advice"])
+
+    def test_low_temperature_shows_warm_advice(self):
+        # 2026-12-21 20:00 → 明日 12-22（clear, tmin 17）→ 降雨機率低
+        w = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 22, 20, 0, tzinfo=TZ))
+        self.assertEqual(w["label"], "明日")
+        # 12-23 overcast, pop 20, tmin 15 → 注意保暖外套
+        self.assertEqual(w["icon"], "overcast")
+        self.assertEqual(w["advice_text"], "注意保暖外套")
+        self.assertFalse(w["advice_emphasis"])
+
+    def test_missing_weather_renders_placeholder(self):
+        for weather in (None, {}, {"available": False, "days": {}}):
+            w = self.renderer._build_weather_context(weather, datetime(2026, 12, 21, 9, 0, tzinfo=TZ))
+            self.assertFalse(w["has_data"])
+            self.assertEqual(w["place"], "新北市新莊區")
+            self.assertEqual(w["label"], "今日")
+            self.assertEqual(w["desc"], "尚無天氣資料")
+            self.assertEqual(w["temp_text"], "--°C")
+            self.assertEqual(w["feels_text"], "")
+            self.assertEqual(w["pop_text"], "--%")
+            self.assertFalse(w["show_advice"])
+            self.assertEqual(w["icon_color"], "#BBBBBB")
+
+    def test_svg_contains_weather_texts(self):
+        now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
+        svg = self.renderer.build_svg([], None, "今日課表", now, weather=self.weather, schedule_weekday=1)
+        for text in ("新北市新莊區", ">今日<", "陣雨", "16°–24°C", "體感 15°–23°C", "最高降雨機率", "70%", "建議攜帶雨具"):
+            self.assertIn(text, svg)
+        svg_missing = self.renderer.build_svg([], None, "今日課表", now, weather=None, schedule_weekday=1)
+        self.assertIn("尚無天氣資料", svg_missing)
+        self.assertIn("--%", svg_missing)
+        self.assertNotIn("建議攜帶雨具", svg_missing)
+
+    def test_svg_switches_badge_and_icon_at_16(self):
+        svg_pm = self.renderer.build_svg(
+            [], None, "明日課表", datetime(2026, 12, 21, 16, 1, tzinfo=TZ),
+            weather=self.weather, schedule_weekday=2,
+        )
+        self.assertIn(">明日<", svg_pm)
+        self.assertIn("晴朗", svg_pm)
+        self.assertIn("降雨機率低", svg_pm)
+        # 明日徽章為黑底白字：badge rect fill="#000000"
+        self.assertIn(f'x="{self.renderer.lr - 64}" y="30" width="64" height="24" rx="4" fill="#000000"', svg_pm)
+
+
+class SchedulePanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.renderer = _renderer(20)
+
+    def test_seven_periods_compact_rows_do_not_overlap_items_box(self):
+        day = rb.ScheduleDay(1, SEVEN_PERIODS, "運動服、水壺")
+        ctx = self.renderer._build_schedule_context(day, "今日課表", 1)
+        periods = ctx["periods"]
+        self.assertEqual(len(periods), 7)
+        self.assertTrue(ctx["has_periods"])
+        self.assertEqual(periods[0]["top"], rb.SCHED_PERIOD_TOP)
+        self.assertEqual(periods[1]["top"] - periods[0]["top"], rb.SCHED_PERIOD_ROW_H_COMPACT)
+        last_bottom = periods[-1]["top"] + 28
+        self.assertEqual(last_bottom, 572)
+        self.assertLessEqual(last_bottom, rb.ITEMS_BOX_TOP)
+        # 至少留 12px 間距，不與必帶物品框（y=592）重疊
+        self.assertGreaterEqual(rb.ITEMS_BOX_TOP - last_bottom, 12)
+
+    def test_up_to_five_periods_use_wide_rows(self):
+        day = rb.ScheduleDay(1, "國語/數學/英語/自然/體育", "")
+        ctx = self.renderer._build_schedule_context(day, "今日課表", 1)
+        periods = ctx["periods"]
+        self.assertEqual(len(periods), 5)
+        self.assertEqual(periods[1]["top"] - periods[0]["top"], rb.SCHED_PERIOD_ROW_H_WIDE)
+        self.assertEqual(periods[-1]["top"] + 28, 536)
+
+    def test_subject_truncated_to_column_width(self):
+        day = rb.ScheduleDay(1, "非常非常非常非常長的科目名稱/數學", "")
+        ctx = self.renderer._build_schedule_context(day, "今日課表", 1)
+        subject = ctx["periods"][0]["subject"]
+        self.assertTrue(subject.endswith("…"))
+        font = self.renderer._font("medium", rb.SCHED_PERIOD_FONT)
+        self.assertLessEqual(font.getlength(subject), self.renderer.lw - 42 + 0.01)
+
+    def test_badge_x_follows_title_width_without_overlap(self):
+        day = rb.ScheduleDay(1, SEVEN_PERIODS, "")
+        title_font = self.renderer._font("bold", rb.SCHED_TITLE_FONT)
+        for title in ("今日課表", "明日課表", "下週一課表"):
+            ctx = self.renderer._build_schedule_context(day, title, 1)
+            title_end = ctx["title_x"] + title_font.getlength(title)
+            self.assertGreaterEqual(ctx["badge_x"], title_end + 10)
+            self.assertLessEqual(ctx["badge_x"] + 56, self.renderer.lr)
+            self.assertEqual(ctx["badge_text"], "週一")
+        ctx_today = self.renderer._build_schedule_context(day, "今日課表", 1)
+        ctx_next = self.renderer._build_schedule_context(day, "下週一課表", 1)
+        # 5 字標題的徽章必須比 4 字標題更靠右，避免重疊
+        self.assertGreater(ctx_next["badge_x"], ctx_today["badge_x"])
+        # margin 20 時與 SPEC 範本一致（x=160）
+        self.assertEqual(ctx_today["badge_x"], 160)
+
+    def test_items_box_filled_and_empty_states(self):
+        filled = self.renderer._build_schedule_context(
+            rb.ScheduleDay(1, SEVEN_PERIODS, "運動服、水壺、直笛"), "今日課表", 1
+        )
+        box = filled["items_box"]
+        self.assertTrue(box["has_items"])
+        self.assertEqual(box["lines"], ["運動服、水壺、直笛"])
+        self.assertEqual(box["line_ys"], [654])
+        self.assertEqual((box["box_x"], box["box_y"], box["box_w"], box["box_h"]), (44, 592, 336, 96))
+
+        empty = self.renderer._build_schedule_context(rb.ScheduleDay(1, SEVEN_PERIODS, ""), "今日課表", 1)
+        self.assertFalse(empty["items_box"]["has_items"])
+        self.assertEqual(empty["items_box"]["lines"], [])
+
+        svg_filled = self.renderer.build_svg([], rb.ScheduleDay(1, SEVEN_PERIODS, "運動服、水壺"), "今日課表",
+                                             datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
+        self.assertIn("必帶物品提醒", svg_filled)
+        self.assertNotIn("無特別攜帶物品", svg_filled)
+        svg_empty = self.renderer.build_svg([], rb.ScheduleDay(1, SEVEN_PERIODS, ""), "今日課表",
+                                            datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
+        self.assertIn("無特別攜帶物品", svg_empty)
+        self.assertNotIn("必帶物品提醒", svg_empty)
+
+    def test_long_items_wrap_to_at_most_two_lines(self):
+        long_items = "運動服、水壺、直笛、美勞用具（色紙、膠水、剪刀）、跳繩、餐具、口罩、悠遊卡、健保卡、閱讀書"
+        ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, SEVEN_PERIODS, long_items), "今日課表", 1)
+        box = ctx["items_box"]
+        self.assertTrue(box["has_items"])
+        self.assertEqual(len(box["lines"]), 2)
+        self.assertEqual(box["line_ys"], [654, 682])
+        font = self.renderer._font("bold", rb.ITEMS_FONT)
+        for line in box["lines"]:
+            self.assertLessEqual(font.getlength(line), self.renderer.lw - 36 + 0.01)
+        self.assertTrue(box["lines"][-1].endswith("…"))
+
+    def test_missing_schedule_shows_placeholder(self):
+        ctx = self.renderer._build_schedule_context(None, "今日課表", 1)
+        self.assertFalse(ctx["has_periods"])
+        self.assertFalse(ctx["items_box"]["has_items"])
+        svg = self.renderer.build_svg([], None, "今日課表", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
+        self.assertIn("尚無課表資料", svg)
+
+
+class TaskPlanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.renderer = _renderer(rb.DEFAULT_LEFT_MARGIN)
+
+    def test_adaptive_row_heights(self):
+        expected = {
+            1: (76, 1, 0),
+            5: (76, 5, 0),
+            7: (76, 7, 0),
+            8: (66, 8, 0),
+            9: (59, 9, 0),
+            10: (57, 8, 2),
+            25: (57, 8, 17),
+        }
+        for n, (row_h, shown, hidden) in expected.items():
+            tasks = [_make_display(f"任務 {i}", order=i) for i in range(n)]
+            plan = self.renderer.plan_tasks(tasks)
+            self.assertEqual(plan.metrics.row_h, row_h, f"n={n}")
+            self.assertEqual(len(plan.layouts), shown, f"n={n}")
+            self.assertEqual(plan.hidden_count, hidden, f"n={n}")
+            if hidden:
+                self.assertIsNotNone(plan.overflow_y)
+                self.assertEqual(plan.overflow_text, f"...尚有 {hidden} 項未顯示")
+            else:
+                self.assertIsNone(plan.overflow_y)
+                self.assertEqual(plan.overflow_text, "")
+
+    def test_fonts_and_components_shrink_with_row_height(self):
+        m76 = self.renderer.build_metrics(76)
+        self.assertEqual((m76.task_font, m76.note_font, m76.capsule_font), (26, 18, 18))
+        self.assertEqual((m76.checkbox_size, m76.capsule_w, m76.capsule_h), (28, 64, 32))
+        self.assertEqual(m76.check_path, "M6,28 L12,34 L22,22")
+        self.assertEqual((m76.task_x, m76.capsule_x, m76.sep_y), (122, 44, 68))
+
+        m66 = self.renderer.build_metrics(66)
+        self.assertEqual((m66.task_font, m66.note_font, m66.capsule_font), (23, 16, 16))
+        self.assertEqual((m66.checkbox_size, m66.capsule_w, m66.capsule_h), (24, 56, 28))
+
+        m59 = self.renderer.build_metrics(59)
+        self.assertEqual((m59.task_font, m59.note_font, m59.capsule_font), (20, 14, 14))
+        self.assertEqual((m59.checkbox_size, m59.capsule_w, m59.capsule_h), (22, 50, 25))
+
+        m57 = self.renderer.build_metrics(57)
+        self.assertEqual((m57.task_font, m57.note_font, m57.capsule_font), (20, 14, 14))
+        self.assertEqual((m57.checkbox_size, m57.capsule_w, m57.capsule_h), (21, 48, 24))
+        # 字型與元件只會隨列高縮小，不會放大
+        for prev, cur in ((m76, m66), (m66, m59), (m59, m57)):
+            self.assertLessEqual(cur.task_font, prev.task_font)
+            self.assertLessEqual(cur.note_font, prev.note_font)
+            self.assertLessEqual(cur.checkbox_size, prev.checkbox_size)
+            self.assertLessEqual(cur.capsule_w, prev.capsule_w)
+
+    def test_rows_fit_inside_tasks_region_and_never_overlap(self):
+        for n in (1, 7, 8, 9, 10, 25):
+            tasks = [_make_display(f"任務 {i}", order=i) for i in range(n)]
+            plan = self.renderer.plan_tasks(tasks)
+            prev_y1 = None
+            for layout in plan.layouts:
+                self.assertGreaterEqual(layout.y0, rb.TASKS_TOP)
+                self.assertLessEqual(layout.y1, rb.TASKS_BOTTOM)
+                self.assertEqual(layout.y1 - layout.y0, plan.metrics.row_h)
+                if prev_y1 is not None:
+                    self.assertGreaterEqual(layout.y0, prev_y1)
+                prev_y1 = layout.y1
+            if plan.overflow_y is not None:
+                self.assertEqual(plan.overflow_y, rb.TASKS_TOP + 8 * rb.ROW_H_MANY)
+                self.assertLessEqual(plan.overflow_y + plan.metrics.row_h, rb.TASKS_BOTTOM)
+
+    def test_fixture_11_tasks_show_8_plus_overflow_row(self):
+        display = rb.select_tasks(rb.parse_tasks_csv(TASKS_CSV.read_text(encoding="utf-8")), date(2026, 12, 21))
+        self.assertEqual(len(display), 11)
+        plan = self.renderer.plan_tasks(display)
+        self.assertEqual(plan.metrics.row_h, 57)
+        self.assertEqual(len(plan.layouts), 8)
+        self.assertEqual(plan.hidden_count, 3)
+        self.assertEqual(plan.overflow_y, 624)
+        self.assertEqual(plan.overflow_text, "...尚有 3 項未顯示")
+        self.assertLessEqual(plan.overflow_y + plan.metrics.row_h, rb.TASKS_BOTTOM)
+
+    def test_long_task_title_truncated_with_ellipsis(self):
+        tasks = [_make_display("國語第 8 課生字造詞" * 12, category="國語")]
+        plan = self.renderer.plan_tasks(tasks)
+        layout = plan.layouts[0]
+        self.assertTrue(layout.text.endswith("…"))
+        font = self.renderer._font("bold", plan.metrics.task_font)
+        max_w = self.renderer.rw - plan.metrics.task_x - 4
+        self.assertLessEqual(font.getlength(layout.text), max_w + 0.01)
+
+    def test_overdue_and_done_rows_formatting(self):
+        tasks = [
+            _make_display("Unit 4 單字訂正", category="英語", overdue=True, order=0),
+            _make_display("第三課生字", category="國語", note="約 20 min", order=1),
+            _make_display("帶吉他出門", category="音樂", note="已完成", done=True, order=2),
+        ]
+        plan = self.renderer.plan_tasks(tasks)
+        overdue, normal, done = plan.layouts
+        self.assertTrue(overdue.text.startswith("[英語] "))
+        self.assertEqual(overdue.category_label, "逾期")
+        self.assertEqual(normal.category_label, "國語")
+        self.assertFalse(normal.text.startswith("["))
+        self.assertEqual(normal.note, "約 20 min")
+        self.assertEqual(done.category_label, "音樂")
+        self.assertEqual(done.note, "已完成")
+
+        now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
+        svg = self.renderer.build_svg(tasks, None, "今日課表", now, schedule_weekday=1)
+        self.assertIn("[英語] Unit 4 單字訂正", svg)
+        self.assertIn(">逾期<", svg)
+        self.assertIn('text-decoration="line-through"', svg)
+        self.assertIn("已完成 1 / 3", svg)
+        self.assertIn("尚有 2 項未完成", svg)
+
+    def test_long_note_truncated_and_right_aligned(self):
+        tasks = [_make_display("任務", note="備註" * 60)]
+        plan = self.renderer.plan_tasks(tasks)
+        layout = plan.layouts[0]
+        note_font = self.renderer._font("medium", plan.metrics.note_font)
+        self.assertTrue(layout.note.endswith("…"))
+        self.assertLessEqual(note_font.getlength(layout.note), self.renderer.rw * 0.35 + 0.01)
+
+    def test_long_category_capsule_truncated(self):
+        tasks = [_make_display("任務", category="自然與生活科技")]
+        plan = self.renderer.plan_tasks(tasks)
+        layout = plan.layouts[0]
+        self.assertTrue(layout.category_label.endswith("…"))
+        font = self.renderer._font("bold", plan.metrics.capsule_font)
+        self.assertLessEqual(font.getlength(layout.category_label), plan.metrics.capsule_w - 8 + 0.01)
+
+    def test_tasks_context_progress_and_overflow(self):
+        tasks = [
+            _make_display("A", order=0),
+            _make_display("B", order=1),
+            _make_display("C", order=2),
+            _make_display("D", order=3),
+            _make_display("E", done=True, order=4),
+        ]
+        ctx = self.renderer._build_tasks_context(tasks)
+        self.assertEqual((ctx["total"], ctx["done"], ctx["undone"]), (5, 1, 4))
+        self.assertEqual(ctx["progress_fill_w"], 32)
+        self.assertEqual(ctx["progress_fill_rx"], 6.0)
+        self.assertTrue(ctx["has_tasks"])
+        self.assertFalse(ctx["overflow"]["show"])
+
+        empty_ctx = self.renderer._build_tasks_context([])
+        self.assertEqual((empty_ctx["total"], empty_ctx["progress_fill_w"]), (0, 0))
+        self.assertFalse(empty_ctx["has_tasks"])
+        svg = self.renderer.build_svg([], None, "今日課表", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1)
+        self.assertIn("今天沒有作業，好好休息！", svg)
+
+
+class FooterStatusTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.renderer = _renderer(rb.DEFAULT_LEFT_MARGIN)
+
+    def test_known_status_formats_sync_and_battery(self):
+        info = rb.parse_kindle_status(_sample_status())
+        self.assertEqual(info["battery"], 88)
+        self.assertTrue(info["battery_known"])
+        self.assertEqual(info["battery_text"], "88%")
+        self.assertEqual(info["battery_fill_w"], 25)
+        self.assertEqual(info["sync_text"], "Sync: 12/25 11:31")
+
+    def test_missing_or_invalid_status_shows_placeholders(self):
+        for data in (None, {}, {"ok": False}, {"battery": "abc", "syncedAtMs": 0}):
+            info = rb.parse_kindle_status(data)
+            self.assertIsNone(info["battery"])
+            self.assertFalse(info["battery_known"])
+            self.assertEqual(info["battery_text"], "--%")
+            self.assertEqual(info["battery_fill_w"], 0)
+            self.assertEqual(info["sync_text"], "Sync: --/-- --:--")
+
+    def test_battery_edges_and_timestamp_variants(self):
+        info0 = rb.parse_kindle_status({"battery": 0, "syncedAtMs": _ms_taipei(2026, 12, 25, 0, 5)})
+        self.assertTrue(info0["battery_known"])
+        self.assertEqual((info0["battery_text"], info0["battery_fill_w"]), ("0%", 0))
+        self.assertEqual(info0["sync_text"], "Sync: 12/25 00:05")
+
+        info100 = rb.parse_kindle_status({"bat": "100"})
+        self.assertEqual((info100["battery"], info100["battery_fill_w"]), (100, 28))
+
+        # 秒為單位的時間戳也接受
+        sec = int(datetime(2026, 12, 25, 11, 31, tzinfo=TZ).timestamp())
+        info_sec = rb.parse_kindle_status({"battery": 50, "synced_at_ms": sec})
+        self.assertEqual(info_sec["battery_fill_w"], 14)
+        self.assertEqual(info_sec["sync_text"], "Sync: 12/25 11:31")
+
+        # 超出範圍的電量視為無效
+        self.assertIsNone(rb.parse_kindle_status({"battery": 150})["battery"])
+
+    def test_svg_footer_contains_sync_and_battery(self):
+        now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
+        svg = self.renderer.build_svg([], None, "今日課表", now, status=_sample_status(), schedule_weekday=1)
+        self.assertIn("Sync: 12/25 11:31", svg)
+        self.assertIn(">88%<", svg)
+        self.assertIn("Open-Meteo · Google Sheets", svg)
+        svg_unknown = self.renderer.build_svg([], None, "今日課表", now, status=None, schedule_weekday=1)
+        self.assertIn("Sync: --/-- --:--", svg_unknown)
+        self.assertIn(">--%<", svg_unknown)
+
+    def test_load_status_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = Path(tmp) / "status.json"
+            good.write_text(json.dumps(_sample_status()), encoding="utf-8")
+            self.assertEqual(rb.load_status_file(str(good))["battery"], 88)
+            self.assertIsNone(rb.load_status_file(str(Path(tmp) / "missing.json")))
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("{not json", encoding="utf-8")
+            self.assertIsNone(rb.load_status_file(str(bad)))
+            self.assertIsNone(rb.load_status_file(None))
+
+
 class RenderOutputTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tasks_csv = TASKS_CSV.read_text(encoding="utf-8")
         cls.schedule_csv = SCHEDULE_CSV.read_text(encoding="utf-8")
-        cls.renderer = rb.BoardRenderer()
-
-    def _render_fixture(self, now: datetime) -> Image.Image:
-        return rb.generate_board_image(
-            self.tasks_csv, self.schedule_csv, now=now, bold_font_path=self.renderer.bold_path,
-            regular_font_path=self.renderer.regular_path,
+        cls.weather = _sample_weather()
+        cls.status = _sample_status()
+        cls.renderer40 = _renderer(rb.DEFAULT_LEFT_MARGIN)
+        cls.geo40 = rb.compute_geometry(rb.DEFAULT_LEFT_MARGIN)
+        # 2026-12-21 15:59（週一）與 16:01：同一份 CSVs，用來驗證 16:00 切換
+        cls.now_1559 = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
+        cls.now_1601 = datetime(2026, 12, 21, 16, 1, tzinfo=TZ)
+        cls.img_1559 = rb.generate_board_image(
+            cls.tasks_csv, cls.schedule_csv, now=cls.now_1559,
+            weather=cls.weather, status=cls.status, left_margin=rb.DEFAULT_LEFT_MARGIN,
+        )
+        cls.img_1601 = rb.generate_board_image(
+            cls.tasks_csv, cls.schedule_csv, now=cls.now_1601,
+            weather=cls.weather, status=cls.status, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
 
-    def test_output_is_758x1024_8bit_grayscale_without_alpha(self):
-        img = self._render_fixture(datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
-        self.assertEqual(img.size, (758, 1024))
+    def test_landscape_output_is_1024x758_8bit_grayscale_without_alpha(self):
+        img = self.img_1559
+        self.assertEqual(img.size, (1024, 758))
+        self.assertEqual(img.size, (rb.CANVAS_W, rb.CANVAS_H))
         self.assertEqual(img.mode, "L")
         self.assertNotIn("transparency", img.info)
 
         with tempfile.TemporaryDirectory() as tmp:
-            out = rb.save_png(img, Path(tmp) / "board.png")
+            out = rb.save_png(img, Path(tmp) / "preview.png")
+            with Image.open(out) as saved:
+                self.assertEqual(saved.format, "PNG")
+                self.assertEqual(saved.mode, "L")
+                self.assertEqual(saved.size, (1024, 758))
+                self.assertNotIn("transparency", saved.info)
+
+    def test_kindle_output_is_758x1024_grayscale(self):
+        k = rb.rotate_for_kindle(self.img_1559, 270)
+        self.assertEqual(k.size, (758, 1024))
+        self.assertEqual(k.size, (rb.KINDLE_W, rb.KINDLE_H))
+        self.assertEqual(k.mode, "L")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = rb.save_png(k, Path(tmp) / "board.png")
             with Image.open(out) as saved:
                 self.assertEqual(saved.format, "PNG")
                 self.assertEqual(saved.mode, "L")
                 self.assertEqual(saved.size, (758, 1024))
                 self.assertNotIn("transparency", saved.info)
 
-    def test_footer_region_is_pure_white_for_eips_overlay(self):
-        img = self._render_fixture(datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
-        footer = img.crop((0, rb.FOOTER_TOP, rb.WIDTH, rb.HEIGHT))
-        self.assertEqual(footer.getextrema(), (255, 255))
+    def test_rotation_orientation_maps_design_left_to_portrait_top(self):
+        src = Image.new("L", (1024, 758), 255)
+        src.putpixel((2, 100), 0)  # 靠近設計畫布左緣
+        r270 = rb.rotate_for_kindle(src, 270)  # 順時針 90°（預設）
+        self.assertEqual(r270.getpixel((758 - 1 - 100, 2)), 0)
+        r90 = rb.rotate_for_kindle(src, 90)  # 逆時針 90°
+        self.assertEqual(r90.getpixel((100, 1024 - 1 - 2)), 0)
+        self.assertNotEqual(r270.tobytes(), r90.tobytes())
 
-        header = img.crop((0, rb.HEADER_TOP, rb.WIDTH, rb.HEADER_BOTTOM))
-        self.assertEqual(header.getextrema(), (0, 255))  # 黑底白字
+    def test_left_margin_columns_are_pure_white_and_configurable(self):
+        img40 = self.img_1559
+        self.assertEqual(img40.crop((0, 0, 40, 758)).getextrema(), (255, 255))
 
-        schedule = img.crop((0, rb.SCHEDULE_TOP, rb.WIDTH, rb.FOOTER_TOP))
-        self.assertLess(schedule.getextrema()[0], 128)  # 課表區有黑色內容
-
-    def test_top_margin_reserved_for_kindle_status_bar(self):
-        # Kindle 原生狀態列會被 framework 重繪在畫面最上方：預留約 20px 黑色區域，
-        # 與黑底 Header 連成一條，日期／已完成文字則排在 TOP_MARGIN 以下避免被壓到。
-        self.assertEqual(rb.TOP_MARGIN, 20)
-        self.assertEqual(rb.HEADER_TOP, 0)
-        self.assertEqual(rb.HEADER_BOTTOM, rb.TOP_MARGIN + rb.HEADER_BAR_HEIGHT)
-        self.assertEqual(rb.HEADER_TEXT_CENTER_Y, rb.TOP_MARGIN + rb.HEADER_BAR_HEIGHT // 2)
-        self.assertEqual(rb.TASKS_TOP, rb.HEADER_BOTTOM)
-        self.assertGreater(rb.TASKS_BOTTOM - rb.TASKS_TOP, 400)  # 任務區仍有合理高度
-
-        img = self._render_fixture(datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
-        top = img.crop((0, 0, rb.WIDTH, rb.TOP_MARGIN))
-        self.assertEqual(top.getextrema(), (0, 0))  # 黑色
-        # 狀態列預留區內不能有文字（整列都是純黑）
-        self.assertEqual(
-            img.crop((0, rb.TOP_MARGIN - 1, rb.WIDTH, rb.TOP_MARGIN)).getextrema(), (0, 0)
+        img20 = rb.generate_board_image(
+            self.tasks_csv, self.schedule_csv, now=self.now_1559,
+            weather=self.weather, status=self.status, left_margin=20,
         )
-        # Header 底部（y=HEADER_BOTTOM-1）仍是黑底，之後進入白色任務區
-        self.assertEqual(img.getpixel((5, rb.HEADER_BOTTOM - 1)), 0)
-        self.assertEqual(img.getpixel((5, rb.HEADER_BOTTOM + 2)), 255)
+        self.assertEqual(img20.size, (1024, 758))
+        self.assertEqual(img20.crop((0, 0, 20, 758)).getextrema(), (255, 255))
+        self.assertNotEqual(img40.tobytes(), img20.tobytes())
 
-    def test_task_typography_is_larger_for_eink_readability(self):
-        # 2026-12 需求：待辦字型約 +20%、行高與項目間距加大
-        self.assertGreaterEqual(rb.TASK_FONT_SIZE, 33)
-        self.assertGreaterEqual(rb.NOTE_FONT_SIZE, 24)
-        self.assertGreaterEqual(rb.TASK_LINE_H, 44)
-        self.assertGreaterEqual(rb.NOTE_LINE_H, 30)
-        self.assertGreaterEqual(rb.ITEM_GAP, 10)
-        self.assertGreaterEqual(rb.CHECKBOX_SIZE, 30)
-        self.assertGreaterEqual(self.renderer.f_task.size, 33)
-        self.assertGreaterEqual(self.renderer.f_note.size, 24)
-        self.assertEqual(rb.TASK_LINE_H, 46)
-        self.assertEqual(rb.ITEM_GAP, 12)
-
-    def test_render_is_deterministic_for_same_inputs(self):
-        now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
-        img1 = self._render_fixture(now)
-        img2 = self._render_fixture(now)
-        self.assertEqual(img1.tobytes(), img2.tobytes())
-
-        with tempfile.TemporaryDirectory() as tmp:
-            p1 = rb.save_png(img1, Path(tmp) / "a.png")
-            p2 = rb.save_png(img2, Path(tmp) / "b.png")
-            self.assertEqual(_sha256(p1), _sha256(p2))
-
-    def test_schedule_switches_between_1559_and_1601(self):
-        img_1559 = self._render_fixture(datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
-        img_1601 = self._render_fixture(datetime(2026, 12, 21, 16, 1, tzinfo=TZ))
-        self.assertNotEqual(img_1559.tobytes(), img_1601.tobytes())
-
-        # 同一份任務、同一天，15:59 與 16:01 的差異只應出現在課表區（標題與節次切換）
-        diff = ImageChops.difference(img_1559, img_1601)
+    def test_smart_day_switch_changes_only_left_column(self):
+        img_am, img_pm = self.img_1559, self.img_1601
+        self.assertNotEqual(img_am.tobytes(), img_pm.tobytes())
+        diff = ImageChops.difference(img_am, img_pm)
         bbox = diff.getbbox()
         self.assertIsNotNone(bbox)
-        self.assertGreaterEqual(bbox[1], rb.SCHEDULE_TOP)
-        self.assertLess(bbox[3], rb.FOOTER_TOP)
+        # 差異只在左欄（氣象 + 課表），右欄待辦與標題完全相同
+        self.assertLess(bbox[1], 272)  # 氣象區有變
+        self.assertLessEqual(bbox[2], self.geo40.split_x)
+        self.assertLessEqual(bbox[3], rb.FOOTER_TOP)
+        right_box = (self.geo40.rx, 0, self.geo40.rr, rb.FOOTER_TOP)
+        self.assertEqual(img_am.crop(right_box).tobytes(), img_pm.crop(right_box).tobytes())
 
-        self.assertEqual(
-            rb.select_schedule(date(2026, 12, 21), time(15, 59)), (1, "今日課表 (週一)")
+        svg_pm = self.renderer40.build_svg(
+            rb.select_tasks(rb.parse_tasks_csv(self.tasks_csv), date(2026, 12, 21)),
+            rb.parse_schedule_csv(self.schedule_csv).get(2),
+            "明日課表",
+            self.now_1601,
+            weather=self.weather,
+            status=self.status,
+            schedule_weekday=2,
         )
-        self.assertEqual(
-            rb.select_schedule(date(2026, 12, 21), time(16, 1)), (2, "明日課表 (週二)")
-        )
+        self.assertIn("明日課表", svg_pm)
+        self.assertIn(">週二<", svg_pm)
 
-    def test_friday_1605_shows_same_schedule_block_as_sunday(self):
+    def test_friday_1605_and_sunday_show_same_next_monday_schedule(self):
+        # 2026-12-25（五）16:05 與 12-27（日）10:00 都顯示「下週一課表」與週一課表內容
         empty_tasks = "id,date,category,task,note,done\n"
         fri = rb.generate_board_image(
-            empty_tasks, self.schedule_csv, now=datetime(2026, 12, 25, 16, 5, tzinfo=TZ)
+            empty_tasks, self.schedule_csv, now=datetime(2026, 12, 25, 16, 5, tzinfo=TZ),
+            weather=self.weather, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
         sun = rb.generate_board_image(
-            empty_tasks, self.schedule_csv, now=datetime(2026, 12, 27, 10, 0, tzinfo=TZ)
+            empty_tasks, self.schedule_csv, now=datetime(2026, 12, 27, 10, 0, tzinfo=TZ),
+            weather=self.weather, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
-        self.assertEqual(
-            rb.select_schedule(date(2026, 12, 25), time(16, 5)), (1, "下週一課表")
-        )
-        self.assertEqual(
-            rb.select_schedule(date(2026, 12, 27), time(10, 0)), (1, "下週一課表")
-        )
-        # 兩者都顯示「下週一課表」與週一課表內容 → 課表區像素完全相同
-        box = (0, rb.SCHEDULE_TOP, rb.WIDTH, rb.FOOTER_TOP)
+        # 課表區（y 272~712, 左欄）像素相同（日期與氣象不同不影響此區）
+        box = (0, 272, self.geo40.split_x, rb.FOOTER_TOP)
         self.assertEqual(fri.crop(box).tobytes(), sun.crop(box).tobytes())
+
+    def test_status_only_changes_footer_region(self):
+        img_unknown = rb.generate_board_image(
+            self.tasks_csv, self.schedule_csv, now=self.now_1559,
+            weather=self.weather, status=None, left_margin=rb.DEFAULT_LEFT_MARGIN,
+        )
+        diff = ImageChops.difference(self.img_1559, img_unknown)
+        bbox = diff.getbbox()
+        self.assertIsNotNone(bbox)
+        self.assertGreaterEqual(bbox[1], rb.FOOTER_TOP)
+        self.assertLess(bbox[1], 758)
+        # 主內容區（y < 712）完全相同
+        self.assertEqual(
+            self.img_1559.crop((0, 0, 1024, rb.FOOTER_TOP)).tobytes(),
+            img_unknown.crop((0, 0, 1024, rb.FOOTER_TOP)).tobytes(),
+        )
+
+    def test_render_is_deterministic_for_same_inputs(self):
+        again = rb.generate_board_image(
+            self.tasks_csv, self.schedule_csv, now=self.now_1559,
+            weather=self.weather, status=self.status, left_margin=rb.DEFAULT_LEFT_MARGIN,
+        )
+        self.assertEqual(self.img_1559.tobytes(), again.tobytes())
+        with tempfile.TemporaryDirectory() as tmp:
+            rotated = rb.rotate_for_kindle(self.img_1559, 270)
+            p1 = rb.save_png(rotated, Path(tmp) / "a.png")
+            p2 = rb.save_png(rotated, Path(tmp) / "b.png")
+            self.assertEqual(_sha256(p1), _sha256(p2))
 
     def test_naive_datetime_is_treated_as_taipei_time(self):
         self.assertEqual(rb.normalize_now(datetime(2026, 12, 21, 15, 59)).tzinfo, TZ)
         utc = datetime(2026, 12, 21, 7, 59, tzinfo=timezone.utc)
         self.assertEqual(rb.normalize_now(utc), datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
 
-    def test_task_layout_fits_region_without_overlap(self):
-        tasks = rb.select_tasks(rb.parse_tasks_csv(self.tasks_csv), date(2026, 12, 21))
-        plan = self.renderer.plan_tasks(tasks)
-
-        self.assertGreater(len(plan.layouts), 0)
-        self.assertLessEqual(len(plan.layouts), rb.MAX_VISIBLE_TASKS)
-        self.assertEqual(len(plan.layouts) + plan.hidden_count, len(tasks))
-
-        top_limit = rb.TASKS_TOP + rb.TASKS_TOP_PAD
-        bottom_limit = rb.TASKS_BOTTOM - rb.TASKS_BOTTOM_PAD
-        prev_y1 = None
-        for layout in plan.layouts:
-            self.assertLessEqual(len(layout.lines), rb.MAX_TASK_LINES)
-            self.assertGreaterEqual(len(layout.lines), 1)
-            if prev_y1 is None:
-                self.assertGreaterEqual(layout.y0, top_limit)
-            else:
-                self.assertGreaterEqual(layout.y0, prev_y1 + rb.ITEM_GAP)
-            self.assertGreater(layout.y1, layout.y0)
-            self.assertLessEqual(layout.y1, bottom_limit)
-            expected_h = len(layout.lines) * rb.TASK_LINE_H
-            if layout.note and not layout.note_inline:
-                expected_h += rb.NOTE_LINE_H
-            self.assertEqual(layout.y1 - layout.y0, expected_h)
-            for line in layout.lines:
-                self.assertLessEqual(self.renderer.f_task.getlength(line), rb.TEXT_WIDTH + 0.01)
-            if layout.note:
-                self.assertLessEqual(
-                    self.renderer.f_note.getlength(layout.note), rb.TEXT_WIDTH + 0.01
-                )
-            if layout.note_inline:
-                self.assertEqual(len(layout.lines), 1)
-                self.assertLessEqual(
-                    self.renderer.f_task.getlength(layout.lines[0])
-                    + rb.NOTE_INLINE_GAP
-                    + self.renderer.f_note.getlength(layout.note),
-                    rb.TEXT_WIDTH + 0.01,
-                )
-            prev_y1 = layout.y1
-
-        if plan.hidden_count > 0:
-            self.assertIsNotNone(plan.overflow_y)
-            self.assertGreaterEqual(plan.overflow_y, prev_y1 + rb.ITEM_GAP)
-            self.assertLessEqual(plan.overflow_y + rb.OVERFLOW_LINE_H, bottom_limit)
-        else:
-            self.assertIsNone(plan.overflow_y)
-
-    def test_fixture_overflow_indicator_and_bounds(self):
-        tasks = rb.select_tasks(rb.parse_tasks_csv(self.tasks_csv), date(2026, 12, 21))
-        plan = self.renderer.plan_tasks(tasks)
-        # 範例資料共 11 筆納入項目，超過 10 筆上限 → 必定顯示「...尚有 N 項未顯示」
-        self.assertEqual(len(tasks), 11)
-        self.assertGreater(plan.hidden_count, 0)
-        self.assertEqual(len(plan.layouts) + plan.hidden_count, len(tasks))
-
-        img = self._render_fixture(datetime(2026, 12, 21, 15, 59, tzinfo=TZ))
-        # 作業區底部（課表分隔線以上）仍有留白，且 footer 不受影響
-        self.assertEqual(
-            img.crop((0, rb.FOOTER_TOP, rb.WIDTH, rb.HEIGHT)).getextrema(), (255, 255)
+    def test_empty_tasks_and_missing_schedule_render(self):
+        img = rb.generate_board_image(
+            "id,date,category,task,note,done\n",
+            "weekday,periods,items\n",
+            now=datetime(2026, 12, 21, 9, 0, tzinfo=TZ),
         )
+        self.assertEqual(img.size, (1024, 758))
+        self.assertEqual(img.mode, "L")
+        # 空白任務與無課表時仍應有內容（提示文字）
+        self.assertLess(img.crop((self.geo40.rx, 168, self.geo40.rr, rb.TASKS_BOTTOM)).getextrema()[0], 200)
+        self.assertLess(img.crop((self.geo40.lx, 272, self.geo40.lr, 592)).getextrema()[0], 200)
 
-    def test_many_tasks_never_overflow_the_tasks_region(self):
+    def test_many_tasks_and_long_items_render_without_overflow(self):
         tasks = [
             _make_task(
                 "2026-12-21",
@@ -475,50 +946,19 @@ class RenderOutputTests(unittest.TestCase):
         ]
         display = rb.select_tasks(tasks, date(2026, 12, 21))
         self.assertEqual(len(display), 25)
-        plan = self.renderer.plan_tasks(display)
-        self.assertLessEqual(len(plan.layouts), rb.MAX_VISIBLE_TASKS)
-        self.assertGreater(plan.hidden_count, 0)
-        self.assertEqual(len(plan.layouts) + plan.hidden_count, 25)
+        plan = self.renderer40.plan_tasks(display)
+        self.assertEqual((len(plan.layouts), plan.hidden_count), (8, 17))
         self.assertIsNotNone(plan.overflow_y)
-        self.assertLessEqual(
-            plan.overflow_y + rb.OVERFLOW_LINE_H, rb.TASKS_BOTTOM - rb.TASKS_BOTTOM_PAD
-        )
+        self.assertLessEqual(plan.overflow_y + plan.metrics.row_h, rb.TASKS_BOTTOM)
 
-        now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
-        img = rb.render_board_image(
-            display,
-            rb.ScheduleDay(1, "國語/數學/英語/自然/體育/社團/自習", "運動服、水壺"),
-            "今日課表 (週一)",
-            now,
-        )
-        self.assertEqual(img.size, (758, 1024))
-        self.assertEqual(img.mode, "L")
-        self.assertEqual(img.crop((0, rb.FOOTER_TOP, rb.WIDTH, rb.HEIGHT)).getextrema(), (255, 255))
-
-    def test_empty_tasks_and_missing_schedule(self):
-        img = rb.generate_board_image(
-            "id,date,category,task,note,done\n",
-            "weekday,periods,items\n",
-            now=datetime(2026, 12, 21, 9, 0, tzinfo=TZ),
-        )
-        self.assertEqual(img.size, (758, 1024))
-        self.assertEqual(img.mode, "L")
-        self.assertEqual(img.crop((0, rb.FOOTER_TOP, rb.WIDTH, rb.HEIGHT)).getextrema(), (255, 255))
-        self.assertLess(img.crop((0, rb.SCHEDULE_TOP, rb.WIDTH, rb.FOOTER_TOP)).getextrema()[0], 128)
-
-    def test_long_items_wrap_inside_highlight_box(self):
         long_items = "運動服、水壺、直笛、美勞用具（色紙、膠水、剪刀）、跳繩、餐具、口罩、悠遊卡、健保卡、閱讀書"
-        day = rb.ScheduleDay(1, "國語/數學/英語/自然/體育/社團/自習", long_items)
+        day = rb.ScheduleDay(1, SEVEN_PERIODS, long_items)
         img = rb.render_board_image(
-            [],
-            day,
-            "今日課表 (週一)",
-            datetime(2026, 12, 21, 15, 59, tzinfo=TZ),
+            display, day, "今日課表", self.now_1559, weather=self.weather, status=self.status,
+            schedule_weekday=1, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
-        # 高亮框（黑底）範圍內應有內容，框外下方（至 footer）保持白底
-        box_bottom_band = img.crop((0, rb.ITEMS_BOX_BOTTOM + 1, rb.WIDTH, rb.FOOTER_TOP))
-        self.assertEqual(box_bottom_band.getextrema(), (255, 255))
-        self.assertEqual(img.crop((0, rb.FOOTER_TOP, rb.WIDTH, rb.HEIGHT)).getextrema(), (255, 255))
+        self.assertEqual(img.size, (1024, 758))
+        self.assertEqual(img.mode, "L")
 
     def test_save_png_converts_rgb_to_grayscale(self):
         rgb = Image.new("RGB", (16, 16), (255, 0, 0))
@@ -527,25 +967,71 @@ class RenderOutputTests(unittest.TestCase):
             with Image.open(out) as saved:
                 self.assertEqual(saved.mode, "L")
 
-    def test_cli_main_writes_png_with_local_csv_files(self):
+
+class CliTests(unittest.TestCase):
+    def test_cli_main_writes_kindle_png_and_preview_with_local_files(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "dist" / "board.png"
+            tmpdir = Path(tmp)
+            weather_file = tmpdir / "weather.json"
+            weather_file.write_text(json.dumps(_sample_weather(), ensure_ascii=False), encoding="utf-8")
+            status_file = tmpdir / "status.json"
+            status_file.write_text(json.dumps(_sample_status()), encoding="utf-8")
+            out = tmpdir / "dist" / "board.png"
+            preview = tmpdir / "dist" / "preview.png"
+
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = rb.main(
                     [
                         "--tasks-file", str(TASKS_CSV),
                         "--schedule-file", str(SCHEDULE_CSV),
+                        "--weather-file", str(weather_file),
+                        "--status-file", str(status_file),
                         "--output", str(out),
+                        "--preview", str(preview),
                         "--now", "2026-12-21T15:59",
+                        "--left-margin", "20",
+                        "--rotate", "90",
                     ]
                 )
             self.assertEqual(rc, 0)
             self.assertTrue(out.is_file())
+            self.assertTrue(preview.is_file())
             with Image.open(out) as img:
                 self.assertEqual(img.size, (758, 1024))
                 self.assertEqual(img.mode, "L")
-            self.assertIn("今日課表 (週一)", buf.getvalue())
+            with Image.open(preview) as img:
+                self.assertEqual(img.size, (1024, 758))
+                self.assertEqual(img.mode, "L")
+            stdout = buf.getvalue()
+            self.assertIn("今日課表", stdout)
+            self.assertIn("rotate=90 left_margin=20", stdout)
+            self.assertIn("battery=88%", stdout)
+
+    def test_cli_main_respects_environment_variables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "board.png"
+            preview = Path(tmp) / "preview.png"
+            env = {
+                "TASKS_CSV_URL": str(TASKS_CSV),
+                "SCHEDULE_CSV_URL": str(SCHEDULE_CSV),
+                "OUTPUT_PATH": str(out),
+                "PREVIEW_PATH": str(preview),
+                "BOARD_ROTATE": "90",
+                "BOARD_LEFT_MARGIN": "20",
+                "WEATHER_JSON_PATH": "",
+                "KINDLE_STATUS_JSON_PATH": "",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = rb.main(["--now", "2026-12-21T15:59"])
+            self.assertEqual(rc, 0)
+            with Image.open(out) as img:
+                self.assertEqual((img.size, img.mode), ((758, 1024), "L"))
+            with Image.open(preview) as img:
+                self.assertEqual((img.size, img.mode), ((1024, 758), "L"))
+            self.assertIn("rotate=90 left_margin=20", buf.getvalue())
 
     def test_cli_main_requires_csv_sources(self):
         with mock.patch.dict(os.environ, {"TASKS_CSV_URL": "", "SCHEDULE_CSV_URL": ""}):
@@ -554,6 +1040,28 @@ class RenderOutputTests(unittest.TestCase):
                 rc = rb.main([])
             self.assertEqual(rc, 2)
             self.assertIn("TASKS_CSV_URL", err.getvalue())
+
+    def test_cli_main_rejects_invalid_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "board.png"
+            base = [
+                "--tasks-file", str(TASKS_CSV),
+                "--schedule-file", str(SCHEDULE_CSV),
+                "--output", str(out),
+                "--now", "2026-12-21T15:59",
+            ]
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = rb.main(base + ["--rotate", "180"])
+            self.assertEqual(rc, 2)
+            self.assertIn("ROTATE", err.getvalue())
+
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = rb.main(base + ["--left-margin", "999"])
+            self.assertEqual(rc, 2)
+            self.assertIn("LEFT_MARGIN", err.getvalue())
+            self.assertFalse(out.exists())
 
 
 if __name__ == "__main__":
