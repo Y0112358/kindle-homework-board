@@ -101,7 +101,9 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 2. 到 Apps Script 編輯器 → 專案設定 → 指令碼屬性：
    - `DAY_PILOT_SA_KEY` = 整份服務帳戶 JSON
    - `DAY_PILOT_UID` = UID（或改設 `DAY_PILOT_EMAIL`）
-3. 重新整理試算表 → 選單 **看板管理 → ⟳ 立即同步 DayPilot 行程**（第一次會要求授權 UrlFetchApp），成功後再按 **③ 安裝 DayPilot 每 15 分鐘同步**（`setupAll()` 也會一併安裝）。
+3. 回到 Google 試算表分頁按瀏覽器重新整理（F5）——這就是「重新整理試算表」：綁定的 Apps Script 會重新執行 `onOpen`，自訂選單 **看板管理** 才會載入最新版本；若選單已在，直接點選即可。
+4. 點 **看板管理 → ⟳ 立即同步 DayPilot 行程**（第一次會要求授權 UrlFetchApp），成功後再按 **③ 安裝 DayPilot 每 15 分鐘同步**（`setupAll()` 也會一併安裝）。也可以不點選單，直接呼叫下方 `action=daypilot_sync` 端點觸發同步。
+5. 驗證：`<WEB_APP_URL>?action=daypilot_status&key=<CSV_TOKEN>` 應回傳 `has_sa_key:true`、`sa_key_valid:true`、`has_uid:true`、`sync_trigger_count:1`、`last_error:""`。
 
 ### 3. 初始化工作表
 
@@ -136,13 +138,17 @@ Tasks CSV：    https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=c
 Schedule CSV： https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=csv&sheet=schedule&key=<CSV_TOKEN>
 回報電量：     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=report&key=<CSV_TOKEN>&bat=<0-100>
 讀取狀態：     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=status&key=<CSV_TOKEN>
+DayPilot 狀態：https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=daypilot_status&key=<CSV_TOKEN>
+DayPilot 同步：https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=daypilot_sync&key=<CSV_TOKEN>
 ```
 
 - `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項；DayPilot 同步時為 `HH:mm 任務名稱`）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
 - `action=report`：Kindle 更新腳本每次連網時呼叫（`bat` 為 0～100 整數），GAS 寫入
   `KINDLE_BATTERY` 與 `KINDLE_SYNCED_AT_MS`（伺服器時間），成功回傳純文字 `OK`。
 - `action=status`：回傳 JSON `{"ok":true,"battery":88,"syncedAtMs":1798...}`；尚未回報時兩者為 `null`。
-- 這四個網址（含 `key`）要視為秘密，只放在 GitHub Secrets 與 Kindle 的 `update.sh`。
+- `action=daypilot_status`：只回報是否已設定金鑰／UID、金鑰格式是否有效、專案 ID、同步觸發器數量、上次同步時間與錯誤訊息（**不回傳任何金鑰或 UID 內容**）。
+- `action=daypilot_sync`：立即執行一次 DayPilot 同步（與選單「⟳ 立即同步 DayPilot 行程」相同），回傳 `{ok, today, weekday, tasks, inserted, updated, cleared, scheduleUpdated}`。
+- 這些網址（含 `key`）要視為秘密，只放在 GitHub Secrets 與 Kindle 的 `update.sh`。
 
 ### 6. 網頁管理介面（v2.2）
 

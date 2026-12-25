@@ -582,7 +582,18 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - `Code.gs` 新增 `updateScheduleItemsWeek(pin, rows)`：只更新 `Schedule.items`（必帶物品），weekday 1～7，缺少的列且 items 非空時自動新增（periods 留空），**完全不動 DayPilot 同步的 `Schedule.periods`**；供網頁「每週行程」頁使用。
 - 測試 `tests/daypilot_sync_test.js` 新增 `testUpdateScheduleItemsWeek`，全部 **8 項 PASS**。
 - `clasp push --force`、版本 6、更新原 deployment；線上 HTML 已確認包含「DayPilot 自動同步」「儲存整週必帶物品」「updateScheduleItemsWeek」「day-schedule-readonly」。
-- **尚待使用者手動做的事**：在 Apps Script 專案設定→指令碼屬性貼上 `DAY_PILOT_SA_KEY`（KEY.txt 第 2～14 行的 JSON）與 `DAY_PILOT_UID`（最後一行值）→ 重新整理試算表 → 看板管理 →「⟳ 立即同步 DayPilot 行程」（第一次授權 UrlFetchApp）→「③ 安裝 DayPilot 每 15 分鐘同步」。完成後 Schedule/Tasks 會由 DayPilot 填入，下一次 workflow 產圖就會看到真實行程。
+- **尚待使用者手動做的事（已由後續部署完成，見下）**：在 Apps Script 專案設定→指令碼屬性貼上 `DAY_PILOT_SA_KEY`（KEY.txt 第 2～14 行的 JSON）與 `DAY_PILOT_UID`（最後一行值）→ 重新整理試算表（即回到試算表分頁按 F5，讓「看板管理」自訂選單重新載入）→ 看板管理 →「⟳ 立即同步 DayPilot 行程」（第一次授權 UrlFetchApp）→「③ 安裝 DayPilot 每 15 分鐘同步」。
+
+**GAS 部署版本 7～10 與實際同步驗證（2026-12-25 23:05–23:20）**
+- 使用者表示已在指令碼屬性加上兩個 DayPilot 值，但 `action=daypilot_status` 回報 `has_sa_key:false`、`has_uid:false`（屬性不在部署中的同一個指令碼／或名稱不符）。因此 `Code.gs` 加入 `doGet` 診斷端點 `action=daypilot_status`（只回報是否存在／格式有效／專案 ID／trigger 數／last_error，**不回傳秘密內容**）與 `action=daypilot_sync`（部署版本 7）。
+- 版本 8 暫時加入 `doPost` 一次性設定端點 `daypilot_configure`（需 `CSV_TOKEN`，從 `KEY.txt` 本機讀取後 POST，金鑰只寫入 ScriptProperties、不進原始碼與 log）；**成功寫入 `DAY_PILOT_SA_KEY`（2369 字元）、`DAY_PILOT_UID`（28 字元），`project_id=daypilot-608e2`**。
+- 接著安裝每 15 分鐘 `syncDayPilot` 觸發器（版本 9 暫時擴充設定端點；trigger_count=1）。之後**完全移除 `doPost` 臨時端點**並部署版本 10（最終線上版本）；驗證 POST 已不再回傳設定 JSON、Web App HTML 仍含 DayPilot 唯讀行程與「儲存整週必帶物品」。
+- `action=daypilot_status` 最終回傳：`has_sa_key:true, sa_key_valid:true, sa_key_length:2369, sa_project_id:"daypilot-608e2", has_uid:true, uid_length:28, has_email:false, sync_trigger_count:1, last_sync_at:"2026-12-25T23:13:03", last_error:""`。
+- 第一次 `action=daypilot_sync` 回傳：`{"ok":true,"today":"2026-12-25","weekday":5,"tasks":32,"inserted":32,"updated":0,"cleared":0,"scheduleUpdated":7}`；再次執行 idempotent：`tasks:32, inserted:0, updated:0, cleared:0, scheduleUpdated:0`。
+- 線上 CSV 驗證：`Schedule` 7 天皆為 DayPilot `HH:mm 任務名稱`（週一 7 項、週二 6、週三 5、週四 3、週五 4、週六 5、週日 2；items 保留原值「吉他」「電池、無人機」）；`Tasks` 有 32 列 `dp_` 任務＋4 列手動任務（手動列未被覆寫）。
+- 重新 dispatch workflow（run `51805561830`，success，`main@40e61d9`）；線上 `board.png` HTTP 200、42,742 bytes、758×1024 L。實際預覽：標題「明日行程 週六」（23:15 已過 21:00 切換），右欄 5 項（09:00 貓貓班、12:00 貓貓班(作業小考思考題紙本)、13:30 yay、17:00 練吉他、17:20 練鋼琴），左欄待辦 0/4（今日週五 4 筆未完成），必帶物品虛線框「無特別攜帶物品」，footer Sync 12/25 22:01、電池 98%。
+- 「重新整理試算表」的意義：回到 Google 試算表分頁按瀏覽器重新整理（F5），讓綁定的 Apps Script 重新執行 `onOpen`、自訂選單「看板管理」載入最新項目；不是 GAS 的 API 呼叫。目前已由部署直接設定好屬性與觸發器，使用者不需再做此步驟（若之後要在試算表選單手動操作才需要 F5）。
+- 文件更新：README DayPilot 設定步驟（重新整理說明、狀態驗證）、Web App 端點新增 `daypilot_status`／`daypilot_sync`；PROJECT_SUMMARY 補本節。
 
 **控制網頁（`gas/Index.html`）**
 - 分頁維持「待辦事項」與「每週行程」；底部分頁列最右側深色「⟳ 立即更新看板」按鈕（v2.2 已改，冷卻時顯示秒數）。

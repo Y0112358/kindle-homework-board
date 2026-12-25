@@ -55,6 +55,16 @@ function doGet(e) {
   if (params.action === 'status') {
     return codeServeStatus_(params);
   }
+  // DayPilot 同步狀態（不回傳任何金鑰內容，只回報是否已設定／是否有效）：
+  //   <WEB_APP_URL>?action=daypilot_status&key=<CSV_TOKEN>
+  if (params.action === 'daypilot_status') {
+    return codeServeDayPilotStatus_(params);
+  }
+  // 由 Web App 觸發一次 DayPilot 同步（需 key=<CSV_TOKEN>；與選單「立即同步」相同）：
+  //   <WEB_APP_URL>?action=daypilot_sync&key=<CSV_TOKEN>
+  if (params.action === 'daypilot_sync') {
+    return codeHandleDayPilotSync_(params);
+  }
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('作業看板管理')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no')
@@ -778,6 +788,80 @@ function codeFindFreeTaskRow_(sheet, col, lastCol) {
 /* =====================================================================
  * 唯讀 CSV 端點（doGet?action=csv，供 GitHub Actions 產圖引擎使用）
  * ===================================================================== */
+
+
+/* =====================================================================
+ * DayPilot 同步診斷 / 手動觸發（doGet?action=daypilot_status|daypilot_sync）
+ * ===================================================================== */
+
+function codeServeDayPilotStatus_(params) {
+  var expected = getScriptProps_().getProperty('CSV_TOKEN');
+  var provided = String(params.key === null || params.key === undefined ? '' : params.key);
+  if (!expected || provided !== String(expected)) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  try {
+    var props = getScriptProps_();
+    var saRaw = props.getProperty('DAY_PILOT_SA_KEY') || '';
+    var uidRaw = props.getProperty('DAY_PILOT_UID') || '';
+    var emailRaw = props.getProperty('DAY_PILOT_EMAIL') || '';
+    var saValid = false;
+    var saProject = '';
+    if (saRaw) {
+      try {
+        var sa = JSON.parse(saRaw);
+        saValid = !!(sa && sa.client_email && sa.private_key);
+        saProject = sa && sa.project_id ? String(sa.project_id) : '';
+      } catch (e) {
+        saValid = false;
+      }
+    }
+    var triggerCount = 0;
+    try {
+      var triggers = ScriptApp.getProjectTriggers();
+      for (var i = 0; i < triggers.length; i++) {
+        if (triggers[i].getHandlerFunction() === 'syncDayPilot') triggerCount++;
+      }
+    } catch (e) {
+      triggerCount = -1;
+    }
+    return ContentService.createTextOutput(JSON.stringify({
+      ok: true,
+      has_sa_key: !!saRaw,
+      sa_key_valid: saValid,
+      sa_key_length: saRaw.length,
+      sa_project_id: saProject,
+      has_uid: !!uidRaw,
+      uid_length: uidRaw.length,
+      has_email: !!emailRaw,
+      sync_trigger_count: triggerCount,
+      last_sync_at: props.getProperty('DAY_PILOT_LAST_SYNC_AT') || '',
+      last_error: props.getProperty('DAY_PILOT_LAST_ERROR') || ''
+    })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    console.error('codeServeDayPilotStatus_ failed: ' + (err && err.stack ? err.stack : err));
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Error' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function codeHandleDayPilotSync_(params) {
+  var expected = getScriptProps_().getProperty('CSV_TOKEN');
+  var provided = String(params.key === null || params.key === undefined ? '' : params.key);
+  if (!expected || provided !== String(expected)) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  var res;
+  try {
+    res = syncDayPilotNow();
+  } catch (err) {
+    res = { ok: false, error: errMessage_(err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(res || { ok: false, error: 'No result' }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
 
 /**
  * Kindle 回報電量：doGet?action=report&key=<CSV_TOKEN>&bat=<0-100>
