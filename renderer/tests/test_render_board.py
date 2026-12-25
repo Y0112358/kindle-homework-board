@@ -502,7 +502,7 @@ class SchedulePanelTests(unittest.TestCase):
     def setUpClass(cls):
         cls.renderer = _renderer(20)
 
-    def test_daily_plan_lines_render_without_bullets(self):
+    def test_daily_plan_lines_render_with_square_markers(self):
         day = rb.ScheduleDay(1, "鋼琴課\n晚上英文課", "運動服、水壺")
         ctx = self.renderer._build_schedule_context(day, "今日行程", 1)
         agenda = ctx["agenda"]
@@ -518,18 +518,23 @@ class SchedulePanelTests(unittest.TestCase):
         b1 = agenda["rows"][1]["lines"][0]["baseline"]
         self.assertEqual(b1 - b0, line_h + gap)
         self.assertEqual(ctx["badge_text"], "週一")
-        # 右欄起點 rx=434（margin 20）：取消項目符號，文字直接從 rx 開始
-        self.assertEqual(agenda["text_x"], 434)
+        # 右欄起點 rx=434（margin 20）：每項前有小方框，文字接在方框右側
+        self.assertEqual(agenda["marker_x"], 434)
+        self.assertEqual(agenda["marker_size"], 23)  # round(36 * 0.64)
+        self.assertEqual(agenda["marker_gap"], 11)   # round(36 * 0.30)
+        self.assertEqual(agenda["text_x"], 434 + 23 + 11)
+        self.assertNotIn("bullet_cx", agenda)
         self.assertTrue(all(not row["done"] for row in agenda["rows"]))
-        self.assertTrue(all(line["x"] == 434 for row in agenda["rows"] for line in row["lines"]))
+        self.assertTrue(all(line["x"] == agenda["text_x"] for row in agenda["rows"] for line in row["lines"]))
 
         svg = self.renderer.build_svg(
             [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
         )
         self.assertIn(">鋼琴課<", svg)
         self.assertIn(">晚上英文課<", svg)
-        # 不再有空心圓項目符號
-        self.assertNotIn("<circle", svg)
+        # 舊的空心圓項目符號已移除；改畫兩個未完成小方框
+        self.assertNotIn('<circle cx="444"', svg)
+        self.assertEqual(svg.count('width="23" height="23"'), 2)
         # 不再有節次數字徽章（#E8E8E8 底色）
         self.assertNotIn("#E8E8E8", svg)
 
@@ -548,6 +553,10 @@ class SchedulePanelTests(unittest.TestCase):
             [rb.AGENDA_DONE_FILL, rb.AGENDA_UNDONE_FILL, rb.AGENDA_DONE_FILL],
         )
         self.assertEqual(
+            [row["marker_color"] for row in agenda["rows"]],
+            [rb.AGENDA_DONE_FILL, rb.AGENDA_UNDONE_FILL, rb.AGENDA_DONE_FILL],
+        )
+        self.assertEqual(
             [[line["text"] for line in row["lines"]] for row in agenda["rows"]],
             [["09:00 liberead"], ["09:00 未完成"], ["13:30 鋼琴課"]],
         )
@@ -558,6 +567,10 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertIn('fill="#777777">09:00 liberead<', svg)
         self.assertIn('fill="#000000">09:00 未完成<', svg)
         self.assertIn('fill="#777777">13:30 鋼琴課<', svg)
+        # 已完成列的小方框為灰色並帶勾、未完成為黑色空心
+        self.assertIn('stroke="#777777" stroke-width="2.3"', svg)
+        self.assertIn('stroke="#000000" stroke-width="2.3"', svg)
+        self.assertIn(f'd="{agenda["marker_check_path"]}"', svg)
 
     def test_agenda_fits_and_overflow(self):
         for n in range(1, 8):
@@ -608,16 +621,16 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertEqual(len(agenda["rows"]), 7)
         self.assertGreaterEqual(agenda["font"], 28)  # 右欄寬，仍可用大字
         font = self.renderer._font("medium", agenda["font"])
-        max_w = self.renderer.rw - 4
+        text_x = agenda["text_x"]
         for orig, row in zip(lines, agenda["rows"]):
             self.assertLessEqual(len(row["lines"]), 2)
             indent = font.getlength(orig[:orig.index(" ") + 1])
-            self.assertEqual(row["lines"][0]["x"], self.renderer.rx)
+            self.assertEqual(row["lines"][0]["x"], text_x)
             if len(row["lines"]) > 1:
-                self.assertAlmostEqual(row["lines"][1]["x"], self.renderer.rx + indent, places=3)
+                self.assertAlmostEqual(row["lines"][1]["x"], text_x + indent, places=3)
             joined = ""
             for line in row["lines"]:
-                self.assertLessEqual(line["x"] + font.getlength(line["text"]), self.renderer.rx + max_w + 0.01)
+                self.assertLessEqual(line["x"] + font.getlength(line["text"]), self.renderer.rr - 4 + 0.01)
                 self.assertFalse(line["text"].endswith("…"))
                 joined += line["text"]
             self.assertEqual(joined.replace(" ", ""), orig.replace(" ", ""))
@@ -633,13 +646,13 @@ class SchedulePanelTests(unittest.TestCase):
         font = self.renderer._font("medium", agenda["font"])
         indent = font.getlength("12:00 ")
         first, second = row["lines"]
-        self.assertEqual(first["x"], self.renderer.rx)
+        self.assertEqual(first["x"], agenda["text_x"])
         self.assertTrue(first["text"].startswith("12:00 "))
         self.assertFalse(second["text"].startswith("12:00"))
-        self.assertAlmostEqual(second["x"], self.renderer.rx + indent, places=3)
-        max_w = self.renderer.rw - 4
+        self.assertAlmostEqual(second["x"], agenda["text_x"] + indent, places=3)
+        max_w = self.renderer.rr - 4 - agenda["text_x"]
         self.assertLessEqual(font.getlength(first["text"]), max_w + 0.01)
-        self.assertLessEqual(second["x"] + font.getlength(second["text"]), self.renderer.rx + max_w + 0.01)
+        self.assertLessEqual(second["x"] + font.getlength(second["text"]), self.renderer.rr - 4 + 0.01)
         svg = self.renderer.build_svg(
             [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
         )
@@ -858,7 +871,7 @@ class TaskPlanTests(unittest.TestCase):
         ]
         plan = self.renderer.plan_tasks(tasks)
         overdue, normal, done = plan.layouts
-        # 逾期以列首實心方框表示，不再有「逾期」膠囊與 [科目] 前綴
+        # 逾期以列首實心圓點表示，不再有「逾期」膠囊與 [科目] 前綴
         self.assertEqual(overdue.text, "Unit 4 單字訂正")
         self.assertEqual(overdue.category_label, "英語")
         self.assertEqual(normal.category_label, "國語")
@@ -870,8 +883,8 @@ class TaskPlanTests(unittest.TestCase):
         now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
         svg = self.renderer.build_svg(tasks, None, "今日行程", now, schedule_weekday=1)
         self.assertIn(">Unit 4 單字訂正<", svg)
-        # 「逾期」只出現在 footer 圖例，不再有列上的黑底逾期膠囊
-        self.assertEqual(svg.count(">逾期<"), 1)
+        # 圖例已精簡為「待辦」「完成」，列上與圖例都不再出現「逾期」
+        self.assertNotIn(">逾期<", svg)
         self.assertNotIn('text-anchor="middle">逾期<', svg)
         self.assertIn('text-decoration="line-through"', svg)
         self.assertIn("已完成 1 / 3", svg)
@@ -900,17 +913,17 @@ class TaskPlanTests(unittest.TestCase):
 
         now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
         svg = self.renderer.build_svg(tasks, None, "今日行程", now, schedule_weekday=1)
-        # 逾期列首為實心黑方框（1 列 + footer 圖例 = 2 次）
-        self.assertEqual(svg.count('fill="#000000" stroke="#000000"'), 2)
+        # 逾期列首為實心黑圓點（僅任務列 1 次；圖例已無逾期）
+        self.assertEqual(svg.count('fill="#000000" stroke="#000000"'), 1)
         # 逾期列改用一般科目膠囊，不再有「逾期」文字膠囊
         self.assertIn(">英語<", svg)
-        self.assertEqual(svg.count(">逾期<"), 1)
+        self.assertNotIn(">逾期<", svg)
         self.assertNotIn('text-anchor="middle">逾期<', svg)
-        # 例行空心愛心：1 個任務列 + 1 個 footer 圖例 = 2 次
-        self.assertEqual(svg.count(rb.HEART_PATH), 2)
-        # 一般待辦列首仍是空心方框
-        self.assertIn('fill="#FFFFFF" stroke="#000000"', svg)
-        # 已完成的灰底白勾仍存在
+        # 例行空心愛心：1 個任務列（圖例已無例行）
+        self.assertEqual(svg.count(rb.HEART_PATH), 1)
+        # 一般待辦列首為空心小圓點
+        self.assertEqual(svg.count('fill="#FFFFFF" stroke="#000000" stroke-width="2.8"'), 1)
+        # 已完成的灰底白勾小圓點仍存在（任務列 + 圖例）
         self.assertIn('fill="#555555" stroke="#555555"', svg)
 
     def test_long_note_truncated_and_right_aligned(self):
@@ -1007,8 +1020,8 @@ class FooterStatusTests(unittest.TestCase):
         footer_ctx = self.renderer._build_footer_context(_sample_status())
         legend = footer_ctx["legend"]
         self.assertTrue(legend["show"])
-        self.assertEqual([e["kind"] for e in legend["entries"]], ["todo", "overdue", "routine", "done"])
-        self.assertEqual([e["label"] for e in legend["entries"]], ["待辦", "逾期", "例行", "完成"])
+        self.assertEqual([e["kind"] for e in legend["entries"]], ["todo", "done"])
+        self.assertEqual([e["label"] for e in legend["entries"]], ["待辦", "完成"])
         # 圖例在 Sync 文字前方，且不與左側資料來源重疊
         self.assertLess(legend["right"], legend["sync_start"])
         source_font = self.renderer._font("regular", rb.FOOTER_SOURCE_FONT)
@@ -1016,13 +1029,16 @@ class FooterStatusTests(unittest.TestCase):
         self.assertGreater(legend["left"], source_end + 10)
         xs = [e["symbol_x"] for e in legend["entries"]]
         self.assertEqual(xs, sorted(xs))
-        for text in ("待辦", "逾期", "例行", "完成", "Sync: 12/25 11:31", "88%"):
+        for text in ("待辦", "完成", "Sync: 12/25 11:31", "88%"):
             self.assertIn(text, svg)
+        self.assertNotIn(">逾期<", svg)
+        self.assertNotIn(">例行<", svg)
         # 文件順序：圖例在 Sync 之前
         self.assertLess(svg.index(">待辦<"), svg.index("Sync: 12/25 11:31"))
         self.assertLess(svg.index(">完成<"), svg.index("Sync: 12/25 11:31"))
         self.assertEqual((legend["text_y"], legend["symbol_y"]), (741, 730))
-        self.assertAlmostEqual(legend["heart_scale"], 13 / 28.0, places=5)
+        self.assertAlmostEqual(legend["todo_r"], 4.4, places=1)
+        self.assertAlmostEqual(legend["done_r"], 5.5, places=1)
 
     def test_load_status_file(self):
         with tempfile.TemporaryDirectory() as tmp:

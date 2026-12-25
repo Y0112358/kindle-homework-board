@@ -118,16 +118,16 @@
     {% for row in t.rows %}
     <g transform="translate({{ lx }}, {{ row.y0 }})">
       {% if row.symbol == 'done' %}
-      <rect x="0" y="{{ m.cb_top }}" width="{{ m.checkbox_size }}" height="{{ m.checkbox_size }}" rx="{{ m.checkbox_radius }}" fill="#555555" stroke="#555555" stroke-width="{{ m.checkbox_stroke }}" />
+      <circle cx="{{ m.dot_cx }}" cy="{{ m.cy }}" r="{{ m.done_dot_r }}" fill="#555555" stroke="#555555" stroke-width="{{ m.checkbox_stroke }}" />
       <path d="{{ m.check_path }}" fill="none" stroke="#FFFFFF" stroke-width="{{ m.check_stroke }}" stroke-linecap="round" stroke-linejoin="round" />
       {% elif row.symbol == 'overdue' %}
-      <rect x="0" y="{{ m.cb_top }}" width="{{ m.checkbox_size }}" height="{{ m.checkbox_size }}" rx="{{ m.checkbox_radius }}" fill="#000000" stroke="#000000" stroke-width="{{ m.checkbox_stroke }}" />
+      <circle cx="{{ m.dot_cx }}" cy="{{ m.cy }}" r="{{ m.dot_r }}" fill="#000000" stroke="#000000" stroke-width="{{ m.checkbox_stroke }}" />
       {% elif row.symbol == 'routine' %}
       <g transform="{{ m.routine_transform }}" fill="none" stroke="#000000" stroke-width="{{ '%.2f'|format(m.routine_stroke_width) }}" stroke-linecap="round" stroke-linejoin="round">
         <path d="{{ HEART_PATH }}" />
       </g>
       {% else %}
-      <rect x="0" y="{{ m.cb_top }}" width="{{ m.checkbox_size }}" height="{{ m.checkbox_size }}" rx="{{ m.checkbox_radius }}" fill="#FFFFFF" stroke="#000000" stroke-width="{{ m.checkbox_stroke }}" />
+      <circle cx="{{ m.dot_cx }}" cy="{{ m.cy }}" r="{{ m.dot_r }}" fill="#FFFFFF" stroke="#000000" stroke-width="{{ m.checkbox_stroke }}" />
       {% endif %}
       {% if row.done %}
       <rect x="{{ m.capsule_x }}" y="{{ m.cap_top }}" width="{{ m.capsule_w }}" height="{{ m.capsule_h }}" rx="{{ m.capsule_radius }}" fill="#F4F4F4" stroke="#999999" stroke-width="1.5" />
@@ -170,6 +170,14 @@
 
     {% if s.agenda.has_items %}
     {% for row in s.agenda.rows %}
+    {% if not row.overflow %}
+    <g transform="translate({{ s.agenda.marker_x }}, {{ row.marker_y }})">
+      <rect x="0" y="0" width="{{ s.agenda.marker_size }}" height="{{ s.agenda.marker_size }}" rx="{{ s.agenda.marker_radius }}" fill="#FFFFFF" stroke="{{ row.marker_color }}" stroke-width="{{ s.agenda.marker_stroke }}" />
+      {% if row.done %}
+      <path d="{{ s.agenda.marker_check_path }}" fill="none" stroke="{{ row.marker_color }}" stroke-width="{{ s.agenda.marker_check_stroke }}" stroke-linecap="round" stroke-linejoin="round" />
+      {% endif %}
+    </g>
+    {% endif %}
     {% for line in row.lines %}
     <text x="{{ line.x }}" y="{{ line.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="{{ row.fill }}">{{ line.text }}</text>
     {% endfor %}
@@ -198,16 +206,10 @@
     {% for it in f.legend.entries %}
     <text x="{{ it.text_x }}" y="{{ f.legend.text_y }}" font-size="{{ f.legend.font_size }}" class="medium" fill="#444444">{{ it.label }}</text>
       {% if it.kind == 'todo' %}
-      <rect x="{{ it.symbol_x }}" y="{{ f.legend.symbol_y }}" width="{{ f.legend.symbol_size }}" height="{{ f.legend.symbol_size }}" rx="2.5" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
-      {% elif it.kind == 'overdue' %}
-      <rect x="{{ it.symbol_x }}" y="{{ f.legend.symbol_y }}" width="{{ f.legend.symbol_size }}" height="{{ f.legend.symbol_size }}" rx="2.5" fill="#000000" stroke="#000000" stroke-width="2" />
-      {% elif it.kind == 'routine' %}
-      <g transform="translate({{ it.symbol_x }}, {{ f.legend.symbol_y }}) scale({{ '%.4f'|format(f.legend.heart_scale) }})" fill="none" stroke="#000000" stroke-width="{{ '%.2f'|format(f.legend.heart_stroke) }}" stroke-linecap="round" stroke-linejoin="round">
-        <path d="{{ HEART_PATH }}" />
-      </g>
+      <circle cx="{{ it.symbol_x + f.legend.symbol_size / 2 }}" cy="{{ f.legend.symbol_y + f.legend.symbol_size / 2 }}" r="{{ f.legend.todo_r }}" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
       {% elif it.kind == 'done' %}
-      <rect x="{{ it.symbol_x }}" y="{{ f.legend.symbol_y }}" width="{{ f.legend.symbol_size }}" height="{{ f.legend.symbol_size }}" rx="2.5" fill="#555555" stroke="#555555" stroke-width="1.5" />
-      <path d="M{{ '%.1f'|format(it.symbol_x + 2.8) }},{{ '%.1f'|format(f.legend.symbol_y + 6.5) }} L{{ '%.1f'|format(it.symbol_x + 5.6) }},{{ '%.1f'|format(f.legend.symbol_y + 9.3) }} L{{ '%.1f'|format(it.symbol_x + 10.2) }},{{ '%.1f'|format(f.legend.symbol_y + 3.7) }}" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      <circle cx="{{ it.symbol_x + f.legend.symbol_size / 2 }}" cy="{{ f.legend.symbol_y + f.legend.symbol_size / 2 }}" r="{{ f.legend.done_r }}" fill="#555555" stroke="#555555" stroke-width="1.5" />
+      <path d="M{{ '%.1f'|format(it.symbol_x + 3.8) }},{{ '%.1f'|format(f.legend.symbol_y + 6.8) }} L{{ '%.1f'|format(it.symbol_x + 5.8) }},{{ '%.1f'|format(f.legend.symbol_y + 8.8) }} L{{ '%.1f'|format(it.symbol_x + 9.4) }},{{ '%.1f'|format(f.legend.symbol_y + 4.4) }}" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
       {% endif %}
     {% endfor %}
     {% endif %}

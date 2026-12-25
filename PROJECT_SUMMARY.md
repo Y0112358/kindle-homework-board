@@ -644,3 +644,27 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 **部署／文件**
 - `clasp push --force` → 版本 11 → 更新原 deployment；線上 HTML 確認含新 `parseAgendaLine`／`agenda-time` 程式。
 - README 更新 Schedule CSV、網頁介面、DayPilot 規則表與 v2.4 版面說明；commit 後 push 並重新 dispatch workflow 更新線上 `board.png`。
+
+### 8.11 v2.4.2 行程前小方框（☐／🗹）、待辦列首改小圓點、圖例精簡為兩種（2026-12-25 深夜）
+
+使用者要求：
+1. DayPilot 行程項目前：未完成顯示小方框（☐）、完成顯示小方框中間帶勾（🗹）；
+2. 待辦事項列首的小方框改成小圓點；
+3. 下方圖例只需要「待辦」與「完成」兩種。
+
+**看板渲染（`renderer/render_board.py`、`renderer/templates/board.svg.j2`）**
+- 行程清單：新增 `_agenda_marker_metrics(font_size)`（字級 36→小方框 23px、間距 11、圓角 3、框線 2.3；依字級等比縮到 18→12px），`_plan_agenda()` 逐字級計算 marker→文字起點 `text_x = rx + marker_size + marker_gap` 與扣除 marker 後的換行寬度；每列記錄 `marker_y`、`marker_color`、`done`。模板於每列畫小方框：
+  - 未完成：白底、黑框（`#000000`）空心方框；文字全黑。
+  - 已完成：白底、灰框（`#777777`）＋灰勾；文字灰階 `#777777`。
+  - 溢位列 `...尚有 N 項` 不畫方框；續行縮排仍以 `text_x + font.getlength("HH:mm ")` 對齊任務文字起點。
+- 待辦事項列首：`TaskMetrics` 新增 `dot_cx`、`dot_r`（直徑約 14px@22）、`done_dot_r`（約 16px）；把所有列首方框改為圓點：
+  - 待辦：空心圓（白底黑框）；逾期：實心黑圓；例行：空心愛心（沿用）；完成：灰底白勾圓（沿用灰 `#555555`）。
+- 底部圖例：`spec` 由 4 項縮為 `[("todo","待辦"), ("done","完成")]`；模板以圓形畫「待辦」空心小圓點與「完成」灰底白勾小圓點（`todo_r=4.4`、`done_r=5.5`），移除逾期／例行圖例。
+- 測試更新 `test_render_board.py`：新增／調整行程小方框尺寸、未完成黑框 vs 完成灰框帶勾、待辦列首圓點、圖例只兩項且不再出現「逾期」「例行」等斷言；**99 項 Python 全部通過**。
+- 預覽驗證：
+  - 週六（`dist/v242_live_sat_preview.png`）：5 項前皆為空心黑方框、第二行 `紙本)` 對齊「貓貓班」。
+  - 週一（`dist/v242_live_mon_preview.png`）：7 項已完成皆灰色文字＋灰框勾；待辦列首為灰底白勾小圓點。
+  - fixture（`dist/v242_fixture_preview.png`）：待辦空心圓、逾期實心黑圓、例行愛心、完成灰勾圓；右下圖例只剩 `○待辦 ◉完成`。
+
+**部署／文件**
+- 僅渲染器與模板變更（GAS 無變更）；更新 README 版面說明並 commit／push，重新 dispatch workflow 產圖。

@@ -255,6 +255,9 @@ class TaskMetrics:
     cap_text_y: int
     task_x: int
     task_text_y: int
+    dot_cx: float
+    dot_r: int
+    done_dot_r: int
     note_text_y: int
     note_gap: int
     cy: int
@@ -762,6 +765,28 @@ def truncate_to_width(text: str, font: ImageFont.FreeTypeFont, max_width: float,
     return _fit_with_ellipsis(text, font, max_width, ellipsis=ellipsis)
 
 
+def _agenda_marker_metrics(font_size: int) -> dict:
+    """行程項目前方的小方框（未完成空心、已完成帶勾）尺寸（依字級縮放）。"""
+    size = max(12, _round(font_size * 0.64))
+    gap = max(6, _round(font_size * 0.30))
+    radius = max(2, _round(size * 0.16))
+    stroke = max(2.0, round(font_size * 0.065, 1))
+    check_stroke = max(2.2, round(font_size * 0.08, 1))
+    check_path = (
+        f"M{round(size * 0.24, 1)},{round(size * 0.52, 1)} "
+        f"L{round(size * 0.43, 1)},{round(size * 0.71, 1)} "
+        f"L{round(size * 0.77, 1)},{round(size * 0.30, 1)}"
+    )
+    return {
+        "size": size,
+        "gap": gap,
+        "radius": radius,
+        "stroke": stroke,
+        "check_stroke": check_stroke,
+        "check_path": check_path,
+    }
+
+
 def _wrap_agenda_item(
     text: str, font: ImageFont.FreeTypeFont, max_width: float, max_lines: int
 ) -> list[tuple[str, float]]:
@@ -950,6 +975,9 @@ class BoardRenderer:
         routine_transform = f"translate(0, {cb_top}) scale({routine_scale:.4f})"
         routine_stroke_width = round(2.8 / routine_scale, 2)
         sep_y = row_h - (8 if row_h >= 48 else 6)
+        dot_cx = cb_size / 2.0
+        dot_r = max(4, _round(cb_size * 0.30))
+        done_dot_r = max(5, _round(cb_size * 0.36))
 
         return TaskMetrics(
             row_h=row_h,
@@ -972,6 +1000,9 @@ class BoardRenderer:
             cap_text_y=cy + _round(0.32 * cap_font),
             task_x=task_x,
             task_text_y=cy + _round(0.30 * task_font),
+            dot_cx=dot_cx,
+            dot_r=dot_r,
+            done_dot_r=done_dot_r,
             note_text_y=cy + _round(0.38 * note_font),
             note_gap=max(6, _round(8 * scale)),
             cy=cy,
@@ -1172,6 +1203,13 @@ class BoardRenderer:
         base = {
             "has_items": bool(items),
             "text_x": text_x,
+            "marker_x": self.rx,
+            "marker_size": 0,
+            "marker_gap": 0,
+            "marker_radius": 0,
+            "marker_stroke": 0,
+            "marker_check_stroke": 0,
+            "marker_check_path": "",
             "done_fill": AGENDA_DONE_FILL,
             "undone_fill": AGENDA_UNDONE_FILL,
             "empty_text": "無行程安排",
@@ -1187,32 +1225,31 @@ class BoardRenderer:
         visible = n if n <= 7 else 6
         hidden = 0 if n <= 7 else n - 6
         show = list(items[:visible])
-        max_w = max(60, self.rw - 4)
         height = RIGHT_AGENDA_BOTTOM - RIGHT_AGENDA_TOP
 
-        chosen = None
-        for font_size in range(AGENDA_MAX_FONT, AGENDA_MIN_FONT - 1, -1):
+        def plan_font(font_size: int):
             font = self._font("medium", font_size)
             line_h = max(18, _round(font_size * 1.16))
             gap = max(4, _round(font_size * 0.22))
+            marker = _agenda_marker_metrics(font_size)
+            tx = self.rx + marker["size"] + marker["gap"]
+            max_w = max(60, self.rw - marker["size"] - marker["gap"] - 4)
             row_lines = [_wrap_agenda_item(it.text, font, max_w, 2) for it in show]
             if hidden:
                 row_lines.append([(f"...尚有 {hidden} 項", 0.0)])
             total = sum(len(lines) for lines in row_lines) * line_h + gap * (len(row_lines) - 1)
-            if total <= height:
-                chosen = (font_size, line_h, gap, row_lines)
+            return font_size, line_h, gap, marker, tx, max_w, row_lines, total
+
+        chosen = None
+        for font_size in range(AGENDA_MAX_FONT, AGENDA_MIN_FONT - 1, -1):
+            cand = plan_font(font_size)
+            if cand[7] <= height:
+                chosen = cand
                 break
-
         if chosen is None:
-            font_size = AGENDA_MIN_FONT
-            font = self._font("medium", font_size)
-            line_h, gap = 21, 4
-            row_lines = [_wrap_agenda_item(it.text, font, max_w, 2) for it in show]
-            if hidden:
-                row_lines.append([(f"...尚有 {hidden} 項", 0.0)])
-            chosen = (font_size, line_h, gap, row_lines)
+            chosen = plan_font(AGENDA_MIN_FONT)
 
-        font_size, line_h, gap, row_lines = chosen
+        font_size, line_h, gap, marker, text_x, max_w, row_lines, _ = chosen
         rows = []
         y = RIGHT_AGENDA_TOP
         baseline_offset = _round(line_h * 0.78)
@@ -1220,11 +1257,15 @@ class BoardRenderer:
             is_overflow = hidden > 0 and idx == len(row_lines) - 1
             done = False if is_overflow else show[idx].done
             fill = "#555555" if is_overflow else (AGENDA_DONE_FILL if done else AGENDA_UNDONE_FILL)
+            marker_color = "#777777" if done else "#000000"
+            marker_y = 0 if is_overflow else y + max(0, _round((line_h - marker["size"]) / 2.0))
             rows.append(
                 {
                     "overflow": is_overflow,
                     "done": done,
                     "fill": fill,
+                    "marker_y": marker_y,
+                    "marker_color": marker_color,
                     "lines": [
                         {
                             "text": line_text,
@@ -1239,6 +1280,13 @@ class BoardRenderer:
 
         base.update({
             "font": font_size,
+            "text_x": text_x,
+            "marker_size": marker["size"],
+            "marker_gap": marker["gap"],
+            "marker_radius": marker["radius"],
+            "marker_stroke": marker["stroke"],
+            "marker_check_stroke": marker["check_stroke"],
+            "marker_check_path": marker["check_path"],
             "rows": rows,
         })
         return base
@@ -1356,7 +1404,7 @@ class BoardRenderer:
         sync_start = sync_right - sync_font.getlength(info["sync_text"])
 
         legend_font = self._font("medium", LEGEND_FONT)
-        spec = [("todo", "待辦"), ("overdue", "逾期"), ("routine", "例行"), ("done", "完成")]
+        spec = [("todo", "待辦"), ("done", "完成")]
         widths = [
             LEGEND_SYMBOL_SIZE + LEGEND_SYMBOL_GAP + legend_font.getlength(label)
             for _, label in spec
@@ -1376,7 +1424,6 @@ class BoardRenderer:
             )
             x += width + LEGEND_ITEM_GAP
 
-        legend_scale = LEGEND_SYMBOL_SIZE / 28.0
         legend = {
             "show": True,
             "entries": items,
@@ -1384,8 +1431,8 @@ class BoardRenderer:
             "symbol_y": LEGEND_SYMBOL_TOP,
             "symbol_size": LEGEND_SYMBOL_SIZE,
             "font_size": LEGEND_FONT,
-            "heart_scale": legend_scale,
-            "heart_stroke": round(2.0 / legend_scale, 2),
+            "todo_r": round(LEGEND_SYMBOL_SIZE * 0.34, 1),
+            "done_r": round(LEGEND_SYMBOL_SIZE * 0.42, 1),
             "right": round(legend_right, 1),
             "left": round(legend_right - total_w, 1),
             "sync_start": round(sync_start, 1),
