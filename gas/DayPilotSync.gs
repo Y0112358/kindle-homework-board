@@ -1,0 +1,765 @@
+/**
+ * DayPilotSync.gs — 從 DayPilot 雲端存檔同步每日行程到「作業看板」的 Tasks / Schedule 工作表
+ *
+ * 資料流：
+ *   DayPilot（Firestore users/{uid}/save/main 的 data 字串）
+ *     ──服務帳戶 JWT → Firestore REST──▶ dpBuildDesired_()（純轉換）
+ *     ──寫入──▶ Tasks 工作表（只動 id 前綴 dp_ 的列）＋ Schedule 工作表（只寫 periods 欄）
+ *     ──既有──▶ GitHub Actions 產圖 → Kindle
+ *
+ * 指令碼屬性（專案設定 → 指令碼屬性）：
+ *   DAY_PILOT_SA_KEY   必填。Firebase 專案 daypilot-608e2 的服務帳戶金鑰 JSON
+ *                      （建議角色：Cloud Datastore 檢視者，唯讀）
+ *   DAY_PILOT_UID      必填（或先填 DAY_PILOT_EMAIL 讓第一次同步自動查詢並快取）
+ *                      Firebase Console → Authentication → 使用者 → 該帳號的 UID
+ *   DAY_PILOT_EMAIL    選配。DAY_PILOT_UID 沒設時用來查 UID；查詢需要服務帳戶
+ *                      對 Firebase Authentication 的讀取權限，沒有權限就改填 UID
+ *   DAY_PILOT_LAST_SYNC_AT / DAY_PILOT_LAST_ERROR  由同步自動寫入，僅供除錯
+ *
+ * 轉換規則（2026-12-25 定案）：
+ *   - 排除系統預設任務（fromPresetId 有值）、上週以前已完成的單次任務、
+ *     已完成的專案殘留、週數耗盡的週期任務
+ *   - 排除 isUnable：週期任務只認「本週」unableLog 的紀錄（跨週殘留的 isUnable
+ *     不算——DayPilot 要等下次開啟才會 rollover）；單次任務的 isUnable 是永久的
+ *   - Schedule.periods：每個星期幾「有 scheduledTime」的任務，依時間排序，
+ *     每行「HH:mm 任務名稱」；items（必帶物品）維持手動內容，不覆寫
+ *   - Tasks：本週七天的任務（date = 本週該星期幾的日期），id = 'dp_' + 任務 id。
+ *     只更新／清除 dp_ 列，手動新增的列不動。
+ *     分類由 subTag 對應：國語文→國語、英文／第二外語→英語、數學、自然、社會；
+ *     routine 向度→例行；其餘→其他。note 放提醒時間（HH:mm）。
+ *     done：週期任務看 completedLog「本週是否有這支 id」——不可直接信 isCompleted：
+ *           DayPilot 新的一週若還沒開啟，存檔裡的 isCompleted 會停在上一週的 true；
+ *           單次任務看 isCompleted（並以 completedLog 排除上週以前就完成的）。
+ *
+ * 執行方式：
+ *   - syncDayPilot()    時間驅動觸發器（05:00～22:59 每 15 分鐘；其餘時段直接跳過）
+ *   - syncDayPilotNow() 選單「⟳ 立即同步 DayPilot 行程」手動執行（略過時段限制、跳結果對話框）
+ *   - installDayPilotSyncTrigger() / removeDayPilotSyncTrigger() 管理觸發器
+ */
+
+var DP_PROJECT_ID_ = 'daypilot-608e2';
+var DP_TZ_ = 'Asia/Taipei';
+var DP_SCOPE_ = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit';
+var DP_TASK_ID_PREFIX_ = 'dp_';
+var DP_SYNC_HOUR_START_ = 5;   // 台灣時間 05:00 起同步
+var DP_SYNC_HOUR_END_ = 23;    // 到 22:59 為止（06:00 第一次產圖前已有當天資料）
+
+// DayPilot 子分類 → 看板科目（看板科目固定為 國語／數學／英語／自然／社會／例行／其他）
+var DP_CATEGORY_BY_SUBTAG_ = {
+  '國語文': '國語',
+  '英文': '英語',
+  '第二外語': '英語',
+  '數學': '數學',
+  '自然': '自然',
+  '社會': '社會'
+};
+var DP_ROUTINE_SUBTAGS_ = ['早睡早起', '整理房間', '綜合活動', '其他生活'];
+
+/* =====================================================================
+ * 觸發器管理（Setup.gs 的選單與 setupAll 會呼叫）
+ * ===================================================================== */
+
+/**
+ * 安裝每 15 分鐘執行一次的 syncDayPilot 觸發器（先移除舊的，避免重複）。
+ * 實際只在台灣時間 05:00～22:59 做事（見 dpInSyncWindow_），夜間直接返回。
+ */
+function installDayPilotSyncTrigger() {
+  removeDayPilotSyncTrigger();
+  var trigger = ScriptApp.newTrigger('syncDayPilot')
+    .timeBased()
+    .everyMinutes(15)
+    .create();
+  return { ok: true, triggerId: trigger.getUniqueId() };
+}
+
+/**
+ * 移除所有 syncDayPilot 觸發器。
+ */
+function removeDayPilotSyncTrigger() {
+  var removed = 0;
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'syncDayPilot') {
+      ScriptApp.deleteTrigger(triggers[i]);
+      removed++;
+    }
+  }
+  return { ok: true, removed: removed };
+}
+
+/* =====================================================================
+ * 入口
+ * ===================================================================== */
+
+/**
+ * 時間驅動觸發器入口。同步失敗只記錄（DAY_PILOT_LAST_ERROR）並回傳失敗結果，
+ * 不會改動任何工作表（讀不到就是不寫，絕不清空看板）。
+ */
+function syncDayPilot() {
+  try {
+    var res = dpSyncEntry_(false);
+    if (res && res.skipped) return res;
+    console.log('DayPilot sync: ' + JSON.stringify(res));
+    return res;
+  } catch (err) {
+    var msg = errMessage_(err);
+    console.error('DayPilot sync failed: ' + msg + (err && err.stack ? '\n' + err.stack : ''));
+    dpSetLastRun_(false, msg);
+    return { ok: false, error: msg };
+  }
+}
+
+/**
+ * 選單「⟳ 立即同步 DayPilot 行程」：略過時段限制，並以對話框回報結果。
+ */
+function syncDayPilotNow() {
+  var res;
+  try {
+    res = dpSyncEntry_(true);
+    if (res && !res.skipped) console.log('DayPilot sync (manual): ' + JSON.stringify(res));
+  } catch (err) {
+    var msg = errMessage_(err);
+    console.error('DayPilot sync (manual) failed: ' + msg + (err && err.stack ? '\n' + err.stack : ''));
+    dpSetLastRun_(false, msg);
+    res = { ok: false, error: msg };
+  }
+  var text = res.ok
+    ? 'DayPilot 同步完成\n' + dpSummaryText_(res)
+    : 'DayPilot 同步失敗：' + (res.error || '未知錯誤');
+  try {
+    SpreadsheetApp.getUi().alert(text);
+  } catch (e) {
+    // 從編輯器執行沒有 UI，忽略
+  }
+  return res;
+}
+
+/* =====================================================================
+ * 同步主流程
+ * ===================================================================== */
+
+function dpSyncEntry_(force) {
+  var props = getScriptProps_();
+  var saKey = props.getProperty('DAY_PILOT_SA_KEY');
+  var uid = String(props.getProperty('DAY_PILOT_UID') || '').trim();
+  var email = String(props.getProperty('DAY_PILOT_EMAIL') || '').trim();
+
+  if (!saKey || (!uid && !email)) {
+    if (!force) return { ok: true, skipped: 'not-configured' };
+    throw new Error('尚未設定 DayPilot 同步的指令碼屬性：DAY_PILOT_SA_KEY、DAY_PILOT_UID（或 DAY_PILOT_EMAIL）');
+  }
+
+  var now = new Date();
+  if (!force && !dpInSyncWindow_(now)) return { ok: true, skipped: 'outside-window' };
+
+  var token = dpAccessToken_(saKey);
+
+  if (!uid) {
+    uid = dpLookupUidByEmail_(token, email);
+    if (!uid) {
+      throw new Error('找不到 ' + email + ' 對應的 Firebase 使用者。請到 Firebase Console → Authentication → 使用者複製 UID，填入指令碼屬性 DAY_PILOT_UID');
+    }
+    props.setProperty('DAY_PILOT_UID', uid);
+  }
+
+  var save = dpFetchSave_(token, uid);
+  var desired = dpBuildDesired_(save, now);
+  var stats = withScriptLock_(function () {
+    return dpApplyDesired_(desired);
+  });
+
+  dpSetLastRun_(true, '');
+  return {
+    ok: true,
+    today: desired.today,
+    weekday: desired.weekday,
+    tasks: desired.tasks.length,
+    inserted: stats.inserted,
+    updated: stats.updated,
+    cleared: stats.cleared,
+    scheduleUpdated: stats.scheduleUpdated
+  };
+}
+
+function dpInSyncWindow_(now) {
+  var hour = Number(Utilities.formatDate(now, DP_TZ_, 'H'));
+  return hour >= DP_SYNC_HOUR_START_ && hour < DP_SYNC_HOUR_END_;
+}
+
+function dpSetLastRun_(ok, msg) {
+  try {
+    var props = getScriptProps_();
+    props.setProperty('DAY_PILOT_LAST_SYNC_AT', Utilities.formatDate(new Date(), DP_TZ_, "yyyy-MM-dd'T'HH:mm:ss"));
+    props.setProperty('DAY_PILOT_LAST_ERROR', ok ? '' : String(msg || '').slice(0, 500));
+  } catch (e) {
+    // 狀態紀錄失敗不影響同步
+  }
+}
+
+function dpSummaryText_(res) {
+  var weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+  return '今日 ' + res.today + '（週' + (weekdays[res.weekday - 1] || '') + '）\n' +
+    '任務 ' + res.tasks + ' 筆（新增 ' + res.inserted + '、更新 ' + res.updated + '、清除 ' + res.cleared + '）\n' +
+    '每週行程更新 ' + res.scheduleUpdated + ' 天';
+}
+
+/* =====================================================================
+ * Google API：服務帳戶 token、查 UID、讀 Firestore
+ * ===================================================================== */
+
+function dpB64Url_(value) {
+  return Utilities.base64EncodeWebSafe(value).replace(/=+$/g, '');
+}
+
+/**
+ * 用服務帳戶金鑰 JSON 換取 access token（JWT Bearer grant，RS256）。
+ * 不需要任何外部程式庫。
+ */
+function dpAccessToken_(saKeyJson) {
+  var sa;
+  try {
+    sa = JSON.parse(saKeyJson);
+  } catch (e) {
+    throw new Error('DAY_PILOT_SA_KEY 不是有效的 JSON（請貼上 Firebase 下載的服務帳戶金鑰檔內容）');
+  }
+  if (!sa || !sa.client_email || !sa.private_key) {
+    throw new Error('DAY_PILOT_SA_KEY 缺少 client_email 或 private_key');
+  }
+
+  var nowSec = Math.floor(Date.now() / 1000);
+  var header = dpB64Url_(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  var claims = dpB64Url_(JSON.stringify({
+    iss: sa.client_email,
+    scope: DP_SCOPE_,
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: nowSec,
+    exp: nowSec + 3600
+  }));
+  var signingInput = header + '.' + claims;
+  var signature = Utilities.computeRsaSha256Signature(signingInput, sa.private_key);
+  var jwt = signingInput + '.' + dpB64Url_(signature);
+
+  var res = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', {
+    method: 'post',
+    payload: {
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt
+    },
+    muteHttpExceptions: true
+  });
+  var body = res.getContentText();
+  if (res.getResponseCode() !== 200) {
+    throw new Error('取得 Google access token 失敗（HTTP ' + res.getResponseCode() + '）：' + dpShort_(body));
+  }
+  var json;
+  try {
+    json = JSON.parse(body);
+  } catch (e) {
+    throw new Error('取得 Google access token 的回應不是 JSON');
+  }
+  if (!json || !json.access_token) throw new Error('token 回應缺少 access_token');
+  return json.access_token;
+}
+
+/**
+ * 以 Email 查 Firebase Authentication 的 uid（Identity Toolkit accounts:lookup）。
+ * 找不到回空字串；權限不足時丟出含提示的錯誤。
+ */
+function dpLookupUidByEmail_(token, email) {
+  var url = 'https://identitytoolkit.googleapis.com/v1/projects/' + DP_PROJECT_ID_ + '/accounts:lookup';
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + token },
+    payload: JSON.stringify({ email: [email] }),
+    muteHttpExceptions: true
+  });
+  var body = res.getContentText();
+  if (res.getResponseCode() === 404) return '';
+  if (res.getResponseCode() !== 200) {
+    throw new Error('用 DAY_PILOT_EMAIL 查詢 UID 失敗（HTTP ' + res.getResponseCode() + '）：' + dpShort_(body) +
+      '。請改到 Firebase Console → Authentication → 使用者複製 UID，填入指令碼屬性 DAY_PILOT_UID');
+  }
+  var json;
+  try {
+    json = JSON.parse(body);
+  } catch (e) {
+    return '';
+  }
+  var users = (json && Array.isArray(json.users)) ? json.users : [];
+  var localId = users.length && users[0] ? String(users[0].localId || '') : '';
+  return localId;
+}
+
+/**
+ * 讀取 Firestore users/{uid}/save/main 的 data 字串並解析成存檔物件。
+ * 讀不到一律丟錯（不寫任何工作表）——「讀不到」不等於「沒有任務」。
+ */
+function dpFetchSave_(token, uid) {
+  var url = 'https://firestore.googleapis.com/v1/projects/' + DP_PROJECT_ID_ +
+    '/databases/(default)/documents/users/' + encodeURIComponent(uid) + '/save/main';
+  var res = UrlFetchApp.fetch(url, {
+    headers: { Authorization: 'Bearer ' + token },
+    muteHttpExceptions: true
+  });
+  var body = res.getContentText();
+  var code = res.getResponseCode();
+  if (code === 404) {
+    throw new Error('找不到雲端存檔（users/' + uid + '/save/main）：這個帳號尚未啟用 DayPilot 雲端同步，或 UID 不正確');
+  }
+  if (code !== 200) {
+    throw new Error('讀取 Firestore 失敗（HTTP ' + code + '）：' + dpShort_(body));
+  }
+  var doc;
+  try {
+    doc = JSON.parse(body);
+  } catch (e) {
+    throw new Error('Firestore 回應不是 JSON');
+  }
+  var dataStr = doc && doc.fields && doc.fields.data && doc.fields.data.stringValue;
+  if (!dataStr) throw new Error('雲端存檔文件缺少 data 欄位');
+  var save;
+  try {
+    save = JSON.parse(dataStr);
+  } catch (e) {
+    throw new Error('雲端存檔 data 不是有效 JSON');
+  }
+  if (!save || typeof save !== 'object') throw new Error('雲端存檔格式不符');
+  return save;
+}
+
+function dpShort_(text) {
+  var s = String(text === null || text === undefined ? '' : text).replace(/\s+/g, ' ').trim();
+  return s.length > 200 ? s.slice(0, 200) + '…' : s;
+}
+
+/* =====================================================================
+ * 純轉換：DayPilot 存檔 → 看板 Tasks / Schedule
+ * ===================================================================== */
+
+/**
+ * 將 DayPilot 存檔轉成看板要的內容：
+ *   { today, weekday, weekDates, schedule: {1..7: 文字}, tasks: [{id,date,category,task,note,done}] }
+ */
+function dpBuildDesired_(save, now) {
+  var week = dpWeekInfo_(now);
+  var monday = week.monday;
+  var today = week.today;
+  var sunday = week.sunday;
+  var completed = dpCompletedMaps_(save, monday, today);
+  var unableThisWeek = dpUnableThisWeekIds_(save, monday, sunday);
+  var completedProjects = dpCompletedProjectIds_(save);
+  var weekly = (save && save.weeklyMissions && typeof save.weeklyMissions === 'object') ? save.weeklyMissions : {};
+
+  var tasks = [];
+  var seen = {};
+  var schedule = {};
+
+  for (var w = 1; w <= 7; w++) {
+    var dateStr = week.weekDates[w];
+    var list = Array.isArray(weekly[String(w)]) ? weekly[String(w)] : [];
+    var lines = [];
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      if (!m || !m.id || !m.name) continue;
+      var srcId = String(m.id);
+      var name = String(m.name).trim();
+      if (!name) continue;
+      if (dpIsPresetMission_(m)) continue;
+      if (m.projectId && completedProjects[String(m.projectId)]) continue;
+      if (dpExpiredByWeekCount_(m, monday)) continue;
+      if (!dpStartedBy_(m.startDate, dateStr)) continue;
+
+      var recurring = m.isRecurring === true;
+      // 週期任務的 isUnable 會跨週殘留（要等 DayPilot 下次開啟才 reset）→ 只認本週 unableLog 的紀錄
+      var unable = m.isUnable === true && (recurring ? unableThisWeek[srcId] === true : true);
+      if (unable) continue;
+
+      var inWeekDone = completed.thisWeek[srcId] === true;
+      var lastDone = completed.lastDate[srcId] || '';
+      var done;
+      if (recurring) {
+        // 不能直接信 isCompleted：DayPilot 若還沒開啟本週，存檔停在上一週的 true
+        done = inWeekDone;
+      } else if (m.isCompleted === true) {
+        // 上週以前就完成的單次任務不再每週出現在看板上
+        if (!inWeekDone && !(lastDone && lastDone >= monday)) continue;
+        done = true;
+      } else {
+        done = inWeekDone;
+      }
+
+      var time = dpTimeHm_(m.scheduledTime);
+      if (time) lines.push({ time: time, text: time + ' ' + name, order: i });
+
+      var taskId = DP_TASK_ID_PREFIX_ + srcId;
+      if (seen[taskId]) continue;
+      seen[taskId] = true;
+      tasks.push({
+        id: taskId,
+        date: dateStr,
+        category: dpCategoryFor_(m),
+        task: name,
+        note: time,
+        done: done
+      });
+    }
+    lines.sort(function (a, b) {
+      if (a.time !== b.time) return a.time < b.time ? -1 : 1;
+      return a.order - b.order;
+    });
+    schedule[w] = lines.map(function (x) { return x.text; }).join('\n');
+  }
+
+  return {
+    today: today,
+    weekday: week.todayWeekday,
+    weekDates: week.weekDates,
+    schedule: schedule,
+    tasks: tasks
+  };
+}
+
+/**
+ * 以 Asia/Taipei 算出今天、本週週一到週日日期（yyyy-MM-dd）。
+ * 星期幾用 UTC 正規化計算，避開日光節約與本地時區細節。
+ */
+function dpWeekInfo_(now) {
+  var today = Utilities.formatDate(now, DP_TZ_, 'yyyy-MM-dd');
+  var parts = today.split('-');
+  var utc = Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  var dow = new Date(utc).getUTCDay(); // 0=週日
+  var iso = dow === 0 ? 7 : dow;
+  var mondayUtc = utc - (iso - 1) * 86400000;
+  var weekDates = {};
+  for (var w = 1; w <= 7; w++) {
+    weekDates[w] = dpFormatUtcDate_(mondayUtc + (w - 1) * 86400000);
+  }
+  return {
+    today: today,
+    todayWeekday: iso,
+    monday: weekDates[1],
+    sunday: weekDates[7],
+    weekDates: weekDates
+  };
+}
+
+function dpFormatUtcDate_(ms) {
+  var d = new Date(ms);
+  return d.getUTCFullYear() + '-' + dpPad2_(d.getUTCMonth() + 1) + '-' + dpPad2_(d.getUTCDate());
+}
+
+function dpPad2_(n) {
+  return (n < 10 ? '0' : '') + n;
+}
+
+function dpParseUtcMs_(dateStr) {
+  var m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  var y = Number(m[1]);
+  var mo = Number(m[2]);
+  var d = Number(m[3]);
+  var ms = Date.UTC(y, mo - 1, d);
+  var chk = new Date(ms);
+  if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return null;
+  return ms;
+}
+
+/** 系統預設任務（fromPresetId 有值）不上看板 */
+function dpIsPresetMission_(m) {
+  var p = m.fromPresetId;
+  return p !== null && p !== undefined && String(p).trim() !== '';
+}
+
+/** 與 DayPilot startedBy 同語意：startDate 空字串＝已開始 */
+function dpStartedBy_(startDate, dateStr) {
+  var s = String(startDate === null || startDate === undefined ? '' : startDate).trim();
+  if (!s) return true;
+  return dateStr >= s;
+}
+
+/** 週期任務的週數是否已耗盡（與 GameState._isRemovedByRollover 同語意） */
+function dpExpiredByWeekCount_(m, mondayStr) {
+  if (m.isRecurring !== true) return false;
+  if (m.weekCount === null || m.weekCount === undefined) return false;
+  var wc = Number(m.weekCount);
+  if (!isFinite(wc)) return false;
+  var ws = String(m.weekStart || '').trim();
+  if (!ws) return false;
+  if (ws > mondayStr) return false; // 尚未開始的群組不會耗盡
+  var a = dpParseUtcMs_(ws);
+  var b = dpParseUtcMs_(mondayStr);
+  if (a === null || b === null) return false;
+  return Math.floor((b - a) / 604800000) >= wc;
+}
+
+/**
+ * completedLog 索引：
+ *   lastDate: id → 最後一次完成的日期（yyyy-MM-dd）
+ *   thisWeek: 本週（週一～今天）有完成紀錄的 id 集合
+ */
+function dpCompletedMaps_(save, monday, today) {
+  var lastDate = {};
+  var thisWeek = {};
+  var log = save && save.completedLog;
+  if (log && typeof log === 'object') {
+    for (var key in log) {
+      if (!Object.prototype.hasOwnProperty.call(log, key)) continue;
+      var arr = log[key];
+      if (!Array.isArray(arr)) continue;
+      var inWeek = key >= monday && key <= today;
+      for (var i = 0; i < arr.length; i++) {
+        var e = arr[i];
+        if (!e || !e.id) continue;
+        var id = String(e.id);
+        if (!lastDate[id] || key > lastDate[id]) lastDate[id] = key;
+        if (inWeek) thisWeek[id] = true;
+      }
+    }
+  }
+  return { lastDate: lastDate, thisWeek: thisWeek };
+}
+
+/** 本週 unableLog 裡出現過的任務 id */
+function dpUnableThisWeekIds_(save, monday, sunday) {
+  var ids = {};
+  var log = save && save.unableLog;
+  if (log && typeof log === 'object') {
+    for (var key in log) {
+      if (!Object.prototype.hasOwnProperty.call(log, key)) continue;
+      if (key < monday || key > sunday) continue;
+      var arr = log[key];
+      if (!Array.isArray(arr)) continue;
+      for (var i = 0; i < arr.length; i++) {
+        var e = arr[i];
+        if (e && e.id) ids[String(e.id)] = true;
+      }
+    }
+  }
+  return ids;
+}
+
+/** 已完成的專案 id（rollover 會清掉殘留的實例，同步時也一併排除） */
+function dpCompletedProjectIds_(save) {
+  var ids = {};
+  var projects = save && save.projects;
+  if (Array.isArray(projects)) {
+    for (var i = 0; i < projects.length; i++) {
+      var p = projects[i];
+      if (!p || !p.id) continue;
+      // 與 ProjectTask.isFinished 同語意：isCompleted 或 weeksDone 已達 totalWeeks
+      var total = Number(p.totalWeeks);
+      var done = Number(p.weeksDone);
+      if (p.isCompleted === true || (isFinite(total) && total > 0 && isFinite(done) && done >= total)) {
+        ids[String(p.id)] = true;
+      }
+    }
+  }
+  return ids;
+}
+
+/** DayPilot 子分類／向度 → 看板科目（只能是 CODE_CATEGORIES_ 之一） */
+function dpCategoryFor_(m) {
+  var sub = String(m && m.subTag !== null && m.subTag !== undefined ? m.subTag : '').trim();
+  if (sub && DP_CATEGORY_BY_SUBTAG_[sub]) return DP_CATEGORY_BY_SUBTAG_[sub];
+  if (m && m.dimension === 'routine') return '例行';
+  if (sub && DP_ROUTINE_SUBTAGS_.indexOf(sub) !== -1) return '例行';
+  return '其他';
+}
+
+/**
+ * scheduledTime（ISO 字串）→ 'HH:mm'。DayPilot 存的是本地時間（無時區後綴）；
+ * 若帶 Z 或時區位移則換算成 Asia/Taipei。
+ */
+function dpTimeHm_(iso) {
+  if (iso === null || iso === undefined || iso === '') return '';
+  var s = String(iso).trim();
+  var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(s);
+  if (!m) return '';
+  if (/(Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    var d = new Date(s);
+    if (!isNaN(d.getTime())) return Utilities.formatDate(d, DP_TZ_, 'HH:mm');
+    return '';
+  }
+  return m[4] + ':' + m[5];
+}
+
+/* =====================================================================
+ * 寫入工作表
+ * ===================================================================== */
+
+function dpApplyDesired_(desired) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var tasksSheet = ss.getSheetByName(CODE_TASKS_SHEET_);
+  if (!tasksSheet) throw new Error('找不到 Tasks 工作表，請先執行 setupSheets()');
+  var scheduleSheet = ss.getSheetByName(CODE_SCHEDULE_SHEET_);
+  if (!scheduleSheet) throw new Error('找不到 Schedule 工作表，請先執行 setupSheets()');
+  var stats = { inserted: 0, updated: 0, cleared: 0, scheduleUpdated: 0 };
+  dpApplyTasks_(tasksSheet, desired.tasks, stats);
+  dpApplySchedule_(scheduleSheet, desired.schedule, stats);
+  return stats;
+}
+
+/**
+ * Tasks 工作表：只動 id 前綴 dp_ 的列。
+ *   - DayPilot 清單裡還在的 → 原地更新（位置不變）
+ *   - 已不在清單的（刪除／無法完成／預設任務／上週已完成）→ 清空該列
+ *   - 新任務 → 寫進空白列（沿用 addTask 對空白列的判定）
+ */
+function dpApplyTasks_(sheet, desiredTasks, stats) {
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var col = codeHeaderMap_(header);
+  var required = ['id', 'date', 'category', 'task', 'note', 'done'];
+  for (var r = 0; r < required.length; r++) {
+    if (col[required[r]] === undefined) {
+      throw new Error('Tasks 標題列缺少 ' + required[r] + ' 欄位，請重新執行 setupSheets()');
+    }
+  }
+  var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || CODE_TZ_;
+  var lastRow = sheet.getLastRow();
+  var values = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, lastCol).getValues() : [];
+
+  var desiredById = {};
+  for (var i = 0; i < desiredTasks.length; i++) desiredById[desiredTasks[i].id] = desiredTasks[i];
+
+  var existingRowById = {};
+  var freeRows = [];
+  var rowsToWrite = []; // { rowNumber, row }
+
+  for (var idx = 0; idx < values.length; idx++) {
+    var rowNum = idx + 2;
+    var row = values[idx];
+    var idVal = String(row[col.id] === null || row[col.id] === undefined ? '' : row[col.id]).trim();
+    var taskVal = String(row[col.task] === null || row[col.task] === undefined ? '' : row[col.task]).trim();
+
+    if (idVal.indexOf(DP_TASK_ID_PREFIX_) === 0) {
+      if (existingRowById[idVal] || !desiredById[idVal]) {
+        // 重複的 dp_ 列或已不在 DayPilot 清單 → 清空（只清 dp_ 自己的列）
+        if (idVal || taskVal) {
+          var cleared = row.slice();
+          dpClearTaskRow_(cleared, col);
+          rowsToWrite.push({ rowNumber: rowNum, row: cleared });
+          stats.cleared++;
+          freeRows.push(rowNum);
+        }
+        continue;
+      }
+      existingRowById[idVal] = rowNum;
+      var t = desiredById[idVal];
+      if (dpTaskRowDiffers_(row, col, t, tz)) {
+        var updated = row.slice();
+        dpFillTaskRow_(updated, col, t);
+        rowsToWrite.push({ rowNumber: rowNum, row: updated });
+        stats.updated++;
+      }
+    } else if (!idVal && !taskVal) {
+      freeRows.push(rowNum); // 空白列可重用（核取方塊的 FALSE 不算資料）
+    }
+    // 其餘列＝看板手動新增的任務，不動
+  }
+
+  var nextNewRow = Math.max(lastRow + 1, 2);
+  var insertedRows = [];
+  for (var d = 0; d < desiredTasks.length; d++) {
+    var nt = desiredTasks[d];
+    if (existingRowById[nt.id]) continue;
+    var targetRow = freeRows.length ? freeRows.shift() : nextNewRow++;
+    var fresh = [];
+    for (var c = 0; c < lastCol; c++) fresh.push('');
+    dpFillTaskRow_(fresh, col, nt);
+    rowsToWrite.push({ rowNumber: targetRow, row: fresh });
+    insertedRows.push(targetRow);
+    stats.inserted++;
+  }
+
+  for (var w = 0; w < rowsToWrite.length; w++) {
+    var item = rowsToWrite[w];
+    // 先設 '@' 純文字格式，避免 = 開頭文字被當公式或日期被自動轉型
+    sheet.getRange(item.rowNumber, col.id + 1).setNumberFormat('@');
+    sheet.getRange(item.rowNumber, col.date + 1).setNumberFormat('@');
+    sheet.getRange(item.rowNumber, col.task + 1).setNumberFormat('@');
+    if (col.note !== undefined) sheet.getRange(item.rowNumber, col.note + 1).setNumberFormat('@');
+    sheet.getRange(item.rowNumber, 1, 1, lastCol).setValues([item.row]);
+  }
+  for (var n = 0; n < insertedRows.length; n++) {
+    sheet.getRange(insertedRows[n], col.done + 1).insertCheckboxes();
+  }
+}
+
+function dpClearTaskRow_(row, col) {
+  row[col.id] = '';
+  row[col.date] = '';
+  if (col.category !== undefined) row[col.category] = '';
+  row[col.task] = '';
+  if (col.note !== undefined) row[col.note] = '';
+  row[col.done] = false;
+}
+
+function dpFillTaskRow_(row, col, t) {
+  row[col.id] = t.id;
+  row[col.date] = t.date;
+  if (col.category !== undefined) row[col.category] = t.category;
+  row[col.task] = codePlainText_(t.task);
+  if (col.note !== undefined) row[col.note] = codePlainText_(t.note || '');
+  row[col.done] = !!t.done;
+}
+
+function dpTaskRowDiffers_(row, col, t, tz) {
+  var idVal = String(row[col.id] === null || row[col.id] === undefined ? '' : row[col.id]).trim();
+  if (idVal !== t.id) return true;
+  if (codeNormalizeDate_(row[col.date], tz) !== t.date) return true;
+  if (col.category !== undefined) {
+    var cat = String(row[col.category] === null || row[col.category] === undefined ? '' : row[col.category]).trim();
+    if (cat !== t.category) return true;
+  }
+  var taskVal = String(row[col.task] === null || row[col.task] === undefined ? '' : row[col.task]).trim();
+  if (taskVal !== codePlainText_(t.task)) return true;
+  if (col.note !== undefined) {
+    var noteVal = String(row[col.note] === null || row[col.note] === undefined ? '' : row[col.note]).trim();
+    if (noteVal !== codePlainText_(t.note || '')) return true;
+  }
+  return codeIsTrue_(row[col.done]) !== !!t.done;
+}
+
+/**
+ * Schedule 工作表：只覆寫 periods 欄（每日行程），items（必帶物品）維持手動內容。
+ */
+function dpApplySchedule_(sheet, scheduleByDay, stats) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = Math.max(sheet.getLastColumn(), 3);
+  var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var col = codeHeaderMap_(header);
+  if (col.weekday === undefined || col.periods === undefined || col.items === undefined) {
+    throw new Error('Schedule 標題列格式錯誤，請重新執行 setupSheets()');
+  }
+
+  var rowByWd = {};
+  var existing = {};
+  if (lastRow >= 2) {
+    var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    for (var i = 0; i < values.length; i++) {
+      var wd = Number(values[i][col.weekday]);
+      if (wd >= 1 && wd <= 7 && Math.floor(wd) === wd && rowByWd[wd] === undefined) {
+        rowByWd[wd] = i + 2;
+        existing[wd] = String(values[i][col.periods] === null || values[i][col.periods] === undefined ? '' : values[i][col.periods]).trim();
+      }
+    }
+  }
+
+  var nextRow = Math.max(lastRow + 1, 2);
+  for (var w = 1; w <= 7; w++) {
+    var desired = String(scheduleByDay[w] || '').trim();
+    var rowNum = rowByWd[w];
+    if (rowNum !== undefined) {
+      if (existing[w] === desired) continue;
+    } else {
+      if (!desired) continue; // 沒有內容又不需要清空 → 不新增空列
+      rowNum = nextRow++;
+      sheet.getRange(rowNum, col.weekday + 1).setNumberFormat('0').setValue(w);
+      rowByWd[w] = rowNum;
+    }
+    sheet.getRange(rowNum, col.periods + 1).setNumberFormat('@').setValue(codePlainText_(desired));
+    stats.scheduleUpdated++;
+  }
+}

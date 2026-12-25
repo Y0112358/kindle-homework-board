@@ -35,7 +35,9 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 ├── gas/
 │   ├── Setup.gs              # 一鍵建立工作表、樣式、驗證、條件格式、每日重置觸發器
 │   ├── Code.gs               # Web App 後端：PIN 驗證、CRUD API、CSV / report / status 端點、GitHub Dispatch
-│   ├── Index.html            # 手機優先單頁管理介面（含「立即更新看板」按鈕）
+│   ├── DayPilotSync.gs       # DayPilot 同步：Firestore 雲端存檔 → 每週行程（Schedule.periods）＋ dp_ 待辦任務
+│   ├── Setup.gs              # 選單（初始化、每日重置、立即同步 DayPilot、安裝 DayPilot 每 15 分鐘同步）
+│   ├── Index.html            # 手機優先單頁管理介面（待辦事項／每週行程唯讀同步＋必帶物品編輯）
 │   ├── appsscript.json       # GAS 資訊清單（V8、台北時區、Web App 執行身分與存取權）
 │   └── .clasp.json           # clasp 專案綁定（scriptId）
 ├── renderer/
@@ -45,6 +47,8 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 │   ├── requirements.txt      # Pillow、Jinja2、resvg-py（Windows 另需 tzdata）
 │   ├── fonts/                # NotoSansTC-Regular / Medium / Bold OTF
 │   └── tests/                # unittest 單元測試（test_render_board.py、test_weather.py）
+├── tests/
+│   └── daypilot_sync_test.js # DayPilot 同步與 updateScheduleItemsWeek 的 Node.js 測試
 ├── .github/workflows/
 │   └── kindle-board.yml      # 定時產圖、天氣/狀態抓取、amend + force-push board-assets 分支
 ├── kindle/
@@ -80,13 +84,24 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 | :--- | :---: | :--- |
 | `APP_PIN` | ✅ | 4～6 位數登入 PIN（例如 `2580`） |
 | `CSV_TOKEN` | ✅ | 隨機英數字字串（建議 16 字元以上）。GitHub Actions 讀 CSV／狀態、Kindle 回報電量時驗證用；與 `BOARD_PATH_TOKEN` 分開產生 |
+| `DAY_PILOT_SA_KEY` | 推薦 | DayPilot 同步：Firebase 專案 `daypilot-608e2` 的服務帳戶金鑰 JSON（唯讀 Firestore，見下方 §7）。**不可放進 repo** |
+| `DAY_PILOT_UID` | 推薦 | DayPilot 帳號的 Firebase Authentication UID |
+| `DAY_PILOT_EMAIL` | 選配 | 未設 `DAY_PILOT_UID` 時用來查 UID（需服務帳戶有 Firebase Authentication 讀取權限） |
 | `GH_TOKEN` | 推薦 | GitHub PAT，供網頁「立即更新看板」按鈕呼叫 workflow_dispatch。Fine-grained token 需給看板儲存庫 **Actions: Read and write**；classic token 需 `repo`（私人儲存庫再加 `workflow`） |
 | `GH_REPO` | 推薦 | 看板專案所在的 GitHub 儲存庫，格式 `owner/repo` |
 | `GH_WORKFLOW_ID` | 選配 | workflow 檔名或 ID，預設 `kindle-board.yml` |
 | `GH_REF` | 選配 | dispatch 要執行的分支，預設 `main`（需與實際預設分支一致） |
 | `ARCHIVE_AFTER_DAYS` | 選配 | 已完成任務超過幾天自動刪除，預設 `14`；設 `0` 或 `off` 停用自動封存 |
 
-> `KINDLE_BATTERY`、`KINDLE_SYNCED_AT_MS` 由 Kindle 回報端點自動寫入，不需手動設定。
+> `KINDLE_BATTERY`、`KINDLE_SYNCED_AT_MS` 由 Kindle 回報端點自動寫入；`DAY_PILOT_UID`（若用 Email 查得）、`DAY_PILOT_LAST_SYNC_AT`、`DAY_PILOT_LAST_ERROR` 由 DayPilot 同步自動寫入，不需手動設定。
+
+#### DayPilot 同步的一次性設定
+
+1. 取得 Firebase 專案 `daypilot-608e2` 的服務帳戶 JSON 金鑰（角色 **Cloud Datastore 檢視者** 即可，唯讀），以及 DayPilot 帳號的 Firebase Authentication UID。
+2. 到 Apps Script 編輯器 → 專案設定 → 指令碼屬性：
+   - `DAY_PILOT_SA_KEY` = 整份服務帳戶 JSON
+   - `DAY_PILOT_UID` = UID（或改設 `DAY_PILOT_EMAIL`）
+3. 重新整理試算表 → 選單 **看板管理 → ⟳ 立即同步 DayPilot 行程**（第一次會要求授權 UrlFetchApp），成功後再按 **③ 安裝 DayPilot 每 15 分鐘同步**（`setupAll()` 也會一併安裝）。
 
 ### 3. 初始化工作表
 
@@ -123,7 +138,7 @@ Schedule CSV： https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=c
 讀取狀態：     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=status&key=<CSV_TOKEN>
 ```
 
-- `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
+- `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項；DayPilot 同步時為 `HH:mm 任務名稱`）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
 - `action=report`：Kindle 更新腳本每次連網時呼叫（`bat` 為 0～100 整數），GAS 寫入
   `KINDLE_BATTERY` 與 `KINDLE_SYNCED_AT_MS`（伺服器時間），成功回傳純文字 `OK`。
 - `action=status`：回傳 JSON `{"ok":true,"battery":88,"syncedAtMs":1798...}`；尚未回報時兩者為 `null`。
@@ -135,16 +150,37 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
 
 - **待辦事項**：
   - 上方固定顯示所選日期（今天／明天／自訂日期，或「每日例行」時帶入今天）的 **當日行程卡片**：
-    標題如「今日行程（週五）」＋該日期的每週行程項目（例：吉他課、數學家教）與必帶物品（唯讀提醒）。
+    標題如「今日行程（週五）」＋該日期的行程項目（DayPilot 同步後為 `HH:mm 任務名稱`）與必帶物品（唯讀提醒）。
     切換日期膠囊或日期欄位時卡片會同步更新。
   - 快速新增：今天／明天／每日例行日期膠囊、科目下拉、備註、任務內容。
   - 每筆任務右側有 **✎ 編輯**（可修改日期／科目／任務內容／備註，呼叫 `updateTask`）與 **✕ 刪除**；
     勾選左側方框可快速切換完成狀態。
   - **☑ 批次選取**：進入選取模式後點選多筆任務，底部出現「完成／取消完成／刪除／結束」批次操作列（呼叫 `toggleTask` / `deleteTask`）。
-- **每週行程**（週一～週日、無節次）：七天各一格多行文字，**每行一項**當日行程（例如「鋼琴課」「晚上英文課」），
-  另有每天的「必帶物品」欄位；今天那列會標示「今天」。按 **儲存整週行程** 一次送出七天資料
-  （呼叫 `updateScheduleWeek`，weekday 1～7；仍寫入既有的 `Schedule` 分頁 `periods` 欄，每行一項以換行分隔）。
-  每週重複套用同一份；空白表示當天沒有行程。
+- **每週行程**（週一～週日、無節次；行程以 DayPilot 為主）：
+  - 每天的 **行程** 為唯讀顯示（來自 DayPilot 同步的 `Schedule.periods`，標示「DayPilot 自動同步，唯讀」；無行程時顯示「尚無行程（等待 DayPilot 同步）」）。
+  - 每天的 **必帶物品** 仍可編輯（textarea）；今天那列會標示「今天」。按 **儲存整週必帶物品** 一次送出七天 items
+    （呼叫 `updateScheduleItemsWeek`，只更新 `items` 欄，**不動 DayPilot 的行程**）。
+
+### 7. DayPilot 每日行程同步（`DayPilotSync.gs`）
+
+看板的每日行程與 DayPilot 同步：資料來源是 DayPilot 的 Firebase Firestore 雲端存檔
+`projects/daypilot-608e2/databases/(default)/documents/users/{UID}/save/main` 的 `fields.data`（JSON 字串）。
+同步在 GAS 內執行（服務帳戶 JWT → Firestore REST），不需要額外伺服器；GitHub Actions 只負責讀 Sheets CSV 產圖：
+
+| 看板 | DayPilot 來源 | 規則 |
+| :--- | :--- | :--- |
+| 每週行程（`Schedule.periods`，顯示在看板右欄「今日行程」下方） | 每個星期幾**有提醒時間 `scheduledTime`** 的任務 | 依時間排序，每行 `HH:mm 任務名稱`；**只覆寫 `periods`，`items`（必帶物品）維持手動** |
+| 待辦事項（`Tasks`，顯示在看板左欄「待辦事項」下方） | 本週七天的任務 | `id = dp_<DayPilot 任務 id>`、`date = 本週該星期幾`、`note = HH:mm`、`done` 依 DayPilot 完成紀錄；只更新／清除 `dp_` 列，手動新增的列不動 |
+
+- 不上板：系統預設任務（`fromPresetId` 有值）、宣佈「無法完成」的任務、上週以前已完成的單次任務、
+  已完成專案的殘留、週數耗盡的週期任務、還沒到開始日（`startDate`）的任務。
+- 分類對應：國語文→國語、英文／第二外語→英語、數學、自然、社會；生活常規向度→例行；其餘→其他。
+- 完成狀態：週期任務看 `completedLog` 本週是否有該任務 id（DayPilot 若還沒開啟本週，`isCompleted`
+  會停在上一週的 `true`，不可直接信）；單次任務看 `isCompleted`。
+- 同步只在台灣時間 05:00～22:59 每 15 分鐘執行（`⟳ 立即同步 DayPilot 行程` 可略過時段限制手動執行）；
+  讀取失敗時**不會改動**任何工作表，看板維持原內容；結果寫在 `DAY_PILOT_LAST_SYNC_AT`／`DAY_PILOT_LAST_ERROR`。
+- 注意：`dp_` 開頭的待辦任務由 DayPilot 管理，在網頁待辦頁修改或刪除會在下次同步被覆寫；
+  每天的「必帶物品」仍由網頁／Sheets 手動維護，不受 DayPilot 影響。
 
 ---
 
@@ -214,8 +250,11 @@ curl -I "https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/<B
 ```bash
 pip install -r renderer/requirements.txt
 
-# 單元測試（標準庫 unittest，共 96 項）
+# 單元測試（標準庫 unittest，共 97 項）
 python -m unittest discover -s renderer/tests -p "test_*.py" -v
+
+# DayPilot 同步轉換／寫表與 updateScheduleItemsWeek 測試（Node.js，不需要 Apps Script 環境）
+node tests/daypilot_sync_test.js
 
 # 抓天氣 JSON（可選；不給 WEATHER_JSON_PATH 時看板顯示「尚無天氣資料」）
 python renderer/weather.py --output dist/weather.json
@@ -252,26 +291,29 @@ python renderer/render_board.py
 `{"ok": true, "battery": 88, "syncedAtMs": 1798174084462}`（`battery` 0–100、`syncedAtMs` 毫秒 epoch；
 缺失時顯示 `--%` 與 `Sync: --/-- --:--`）。
 
-版面規則摘要（橫式 1024×758，依 `LEFT_MARGIN` 參數化；下列座標為 `LEFT_MARGIN=20` 的 SPEC 範本值）：
+版面規則摘要（v2.4 橫式 1024×758，依 `LEFT_MARGIN` 參數化；座標以 `LEFT_MARGIN=20` 的幾何說明，預設 40 時左欄內容為 x 64–392）：
 
-- **黃金比例分割**：左欄 x 20–404（氣象 y 0–272、課表 y 272–712）、右欄 x 404–1024（待辦 y 0–712）、
-  底部狀態列 y 712–758；主分隔虛線 x=404（y 20–712，2px、8 6）、左欄水平虛線 y=272（1.5px、5 5）。
-  `LEFT_MARGIN=40` 時左欄相應內縮（split x=416、左欄內容 x 64–392）。
-- **氣象區**（字型放大一級）：地區 18 Bold＋`[今日]`（白底黑框，<21:00）／`[明日]`（黑底白字，≥21:00）；
-  5 種向量圖示（晴／多雲／陰／雨／雷雨 96×85）；描述 24 Bold、高低溫 48 Bold（如 `16°–25°C`，過寬自動縮字）、
-  體感 18 Medium；最高降雨機率（水滴＋15 Medium 標籤＋28 Bold %）；204×40 膠囊（文字 20 Bold）：
-  降雨機率 ≥40% 黑底「建議攜帶雨具」，否則白底黑框「注意保暖外套」（最低溫 <16°C）或「降雨機率低」。
-- **行程區**（每週行程，週一～週日、無節次）：標題 30 Bold（今日行程／明日行程／下週一行程）＋星期徽章 56×28
-  （文字 18 Bold，支援週一～週日，依標題實際寬度動態定位）；行程每行一項以圓點項目符號顯示（28 Medium），
-  依項數自動調整字型與列高（1–4 項 28px/46、5 項 26px/42、6 項 24px/38、7 項 22px/34，超過 7 項顯示前 6 項＋`...尚有 N 項`）；
-  21:00 前顯示今日、21:00 起顯示明日（週日 21:00 後顯示「下週一行程」；週五／週六晚上分別顯示週六／週日行程）；
-  必帶物品框 336×96：非空為 `#1A1A1A` 底＋「必帶物品提醒」18 `#CCC`＋白 26 Bold 最多 2 行；空為虛線框「無特別攜帶物品」24 Medium。
-- **待辦區**：日期 44 Bold＋`(五)` 30 Bold；右側 `已完成 X / Y` 18 Bold＋進度條 160×12；分隔線 3px y=104；
-  「待辦事項」24 Bold＋「尚有 N 項未完成」16 Medium；列高固定（1–7 筆 76px、8 筆 66px、9 筆 59px，
-  >9 筆縮為 57px 顯示前 8 筆＋`...尚有 N 項未顯示`），字型與元件隨列高等比例縮小；
-  列首符號：空心方框＝待辦（今日未完成）、實心黑方框＝逾期、空心愛心＝例行（DAILY）、灰底白勾方框＝已完成；
-  所有未完成列都顯示科目膠囊（逾期不再有「逾期」膠囊與 `[科目]` 前綴，只靠實心方框辨識）、任務 26 Bold、右對齊備註 18 Medium；
-  已完成列為灰字＋刪除線＋淡灰膠囊；長標題與備註以「…」截斷。
+- **黃金比例分割**：左欄（x 20–404）放「日期＋氣象」與下方「待辦事項」任務清單；右欄（x 404–1024）放「今日行程」標題＋星期徽章、
+  DayPilot 行程清單與底部必帶物品框；底部狀態列 y 712–758；主分隔虛線 x=404（y 20–712，2px、8 6）、左欄水平虛線 y=344（1.5px、5 5）。
+- **左上：日期＋氣象**：
+  - 日期 `YYYY/MM/DD` 44 Bold 與 `(五)` 30 Bold 在左欄最上方（x=lx、基線 76/74）。
+  - 氣象區在日期下方：地區 18 Bold（基線 122）＋`[今日]`（白底黑框，<21:00）／`[明日]`（黑底白字，≥21:00）；
+    5 種向量圖示 96×85（y=140）；描述 24 Bold（162）、高低溫 48 Bold（218，過寬自動縮字）、體感 18 Medium（246）；
+    最高降雨機率（水滴＋15 Medium 標籤＋28 Bold %）；204×40 膠囊（y=278，文字 20 Bold）：降雨機率 ≥40% 黑底「建議攜帶雨具」，
+    否則白底黑框「注意保暖外套」（最低溫 <16°C）或「降雨機率低」。
+- **左下：「待辦事項」（精簡任務列）**：
+  - 標題 30 Bold「待辦事項」在 y=380；右側 `已完成 X / Y` 16 Bold（基線 366）＋進度條 160×10（y=372，黑框白底填黑進度）。
+  - 任務列從 y=394 開始、寬度 lw：精簡基準列高 48px（字型 22 Bold、核取方塊 22、科目膠囊 44×24／字 13、備註 13 Medium 右對齊），
+    依筆數調整列高：1–5 筆 56、6 筆 50、7 筆 43、8 筆 38、9 筆 34、>9 筆 32（顯示前 8 筆＋第 9 列 `...尚有 N 項未顯示`），
+    列高 <48 時字型與元件等比例縮小（下限：任務 18、備註 12、膠囊字 11）。
+  - 列首符號：空心方框＝待辦、實心黑方框＝逾期、空心愛心＝例行（DAILY）、灰底白勾方框＝已完成；未完成列顯示科目膠囊、任務 Bold、右對齊備註；
+    已完成列灰字＋刪除線＋淡灰膠囊；過長文字以「…」截斷；無任務顯示置中提示。
+- **右欄：「今日行程」＋星期徽章＋行程清單＋必帶物品**：
+  - 右上標題 30 Bold（`今日行程`／`明日行程`／`下週一行程`，21:00 切換：21:00 前今日、21:00 起明日；週日 21:00 後「下週一行程」）
+    ＋星期徽章 56×28（18 Bold，支援週一～週日，x 依標題寬度動態定位，y 42–70）。
+  - 行程清單（DayPilot 同步結果，每行 `HH:mm 任務名稱`）：空心圓項目符號＋文字，在 y 96–578、寬 rw 的空間自動選最大字級（36→18px 逐步嘗試），
+    長行可折 2 行（最多 2 行）；1–7 項全部顯示，超過 7 項顯示前 6 項＋灰字 `...尚有 N 項`；無行程顯示「無行程安排」。
+  - 必帶物品框（y 592–688、寬 rw）：非空為 `#1A1A1A` 底＋「必帶物品提醒」18 `#CCC`＋白 26 Bold 最多 2 行；空為虛線框「無特別攜帶物品」24 Medium。
 - **底部狀態列**：左側 `Open-Meteo · Google Sheets` 15 Regular `#666`；右側依序為
   **圖例**「□待辦 ■逾期 ♡例行 ☑完成」（向量符號＋15 Medium，置於 Sync 前方）、`Sync: MM/DD HH:MM` 18 Medium、
   向量電池 34×18＋百分比 18 Bold（全部由雲端直接渲染，Kindle 端不用 eips 疊印）。

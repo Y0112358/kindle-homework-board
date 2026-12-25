@@ -455,10 +455,12 @@ class WeatherPanelTests(unittest.TestCase):
         self.assertEqual(w["pop_label_font"], 15)
         self.assertEqual(w["pop_font"], 28)
         self.assertEqual(w["advice_font"], 20)
-        self.assertEqual((w["desc_y"], w["temp_y"], w["feels_y"]), (90, 146, 176))
-        self.assertEqual((w["pop_label_y"], w["pop_value_y"]), (12, 40))
-        # 與其他元素不重疊：降雨數值底部仍在分隔線 y=272 之上
-        self.assertLess(w["rain_y"] + w["pop_value_y"] + 6, 272)
+        self.assertEqual((w["desc_y"], w["temp_y"], w["feels_y"]), (162, 218, 246))
+        self.assertEqual((w["pop_label_y"], w["pop_value_y"]), (12, 38))
+        # 與其他元素不重疊：降雨數值底部仍在左欄分隔線 y=344 之上
+        self.assertLess(w["rain_y"] + w["pop_value_y"] + 6, rb.LEFT_DIVIDER_Y)
+        # 日期標題移到左欄上方，氣象區整體位於日期下方
+        self.assertGreater(w["badge_y"], 76)
 
     def test_missing_weather_renders_placeholder(self):
         for weather in (None, {}, {"available": False, "days": {}}):
@@ -492,7 +494,7 @@ class WeatherPanelTests(unittest.TestCase):
         self.assertIn("晴朗", svg_pm)
         self.assertIn("降雨機率低", svg_pm)
         # 明日徽章為黑底白字：badge rect fill="#000000"
-        self.assertIn(f'x="{self.renderer.lr - 64}" y="30" width="64" height="24" rx="4" fill="#000000"', svg_pm)
+        self.assertIn(f'x="{self.renderer.lr - 64}" y="104" width="64" height="24" rx="4" fill="#000000"', svg_pm)
 
 
 class SchedulePanelTests(unittest.TestCase):
@@ -505,59 +507,100 @@ class SchedulePanelTests(unittest.TestCase):
         ctx = self.renderer._build_schedule_context(day, "今日行程", 1)
         agenda = ctx["agenda"]
         self.assertTrue(agenda["has_items"])
-        self.assertEqual(agenda["font"], 28)
-        self.assertEqual([r["text"] for r in agenda["rows"]], ["鋼琴課", "晚上英文課"])
-        self.assertEqual(agenda["rows"][1]["baseline"] - agenda["rows"][0]["baseline"], 46)
+        self.assertEqual(agenda["font"], 36)  # 寬右欄、項目少 → 最大字級
+        self.assertEqual(
+            [[line["text"] for line in row["lines"]] for row in agenda["rows"]],
+            [["鋼琴課"], ["晚上英文課"]],
+        )
+        line_h = max(18, rb._round(36 * 1.16))
+        gap = max(4, rb._round(36 * 0.22))
+        b0 = agenda["rows"][0]["lines"][0]["baseline"]
+        b1 = agenda["rows"][1]["lines"][0]["baseline"]
+        self.assertEqual(b1 - b0, line_h + gap)
         self.assertEqual(ctx["badge_text"], "週一")
-        self.assertEqual((agenda["bullet_cx"], agenda["bullet_r"]), (52, 4))
+        # 右欄起點 rx=434（margin 20）：bullet cx=444
+        self.assertEqual(agenda["bullet_cx"], 444)
+        self.assertGreaterEqual(agenda["bullet_r"], 5.0)
+        self.assertTrue(all(row["bullet"] for row in agenda["rows"]))
 
         svg = self.renderer.build_svg(
             [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
         )
         self.assertIn(">鋼琴課<", svg)
         self.assertIn(">晚上英文課<", svg)
+        # 空心圓項目符號
+        self.assertIn('fill="#FFFFFF" stroke="#000000" stroke-width="2.5"', svg)
         # 不再有節次數字徽章（#E8E8E8 底色）
         self.assertNotIn("#E8E8E8", svg)
 
-    def test_agenda_adaptive_sizes_and_overflow(self):
-        expected = {1: (28, 46), 4: (28, 46), 5: (26, 42), 6: (24, 38), 7: (22, 34)}
-        for n, (font, row_h) in expected.items():
+    def test_agenda_fits_and_overflow(self):
+        for n in range(1, 8):
             plan = "\n".join(f"行程 {i}" for i in range(1, n + 1))
             ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, plan, ""), "今日行程", 1)
             agenda = ctx["agenda"]
-            self.assertEqual(agenda["font"], font, f"n={n}")
+            self.assertGreaterEqual(agenda["font"], rb.AGENDA_MIN_FONT, f"n={n}")
+            self.assertLessEqual(agenda["font"], rb.AGENDA_MAX_FONT, f"n={n}")
             self.assertEqual(len(agenda["rows"]), n, f"n={n}")
-            if n > 1:
-                self.assertEqual(
-                    agenda["rows"][1]["baseline"] - agenda["rows"][0]["baseline"], row_h, f"n={n}"
-                )
-            self.assertFalse(agenda["overflow"]["show"], f"n={n}")
-            self.assertLess(agenda["rows"][-1]["baseline"] + 6, rb.ITEMS_BOX_TOP, f"n={n}")
+            self.assertFalse(any(r["overflow"] for r in agenda["rows"]), f"n={n}")
+            self.assertEqual([[l["text"] for l in r["lines"]] for r in agenda["rows"]],
+                             [[f"行程 {i}"] for i in range(1, n + 1)])
+            last = agenda["rows"][-1]["lines"][-1]["baseline"]
+            self.assertLess(last + 4, rb.RIGHT_AGENDA_BOTTOM + 2, f"n={n}")
 
         plan10 = "\n".join(f"行程 {i}" for i in range(1, 11))
         ctx10 = self.renderer._build_schedule_context(rb.ScheduleDay(1, plan10, ""), "今日行程", 1)
         agenda10 = ctx10["agenda"]
-        self.assertEqual(agenda10["font"], 22)
-        self.assertEqual(len(agenda10["rows"]), 6)
-        self.assertTrue(agenda10["overflow"]["show"])
-        self.assertEqual(agenda10["overflow"]["text"], "...尚有 4 項")
-        self.assertLess(agenda10["overflow"]["baseline"] + 6, rb.ITEMS_BOX_TOP)
-        self.assertEqual(
-            agenda10["overflow"]["baseline"] - agenda10["rows"][-1]["baseline"], 34
-        )
+        self.assertEqual(len(agenda10["rows"]), 7)
+        self.assertEqual([r["overflow"] for r in agenda10["rows"]], [False] * 6 + [True])
+        self.assertEqual([l["text"] for l in agenda10["rows"][-1]["lines"]], ["...尚有 4 項"])
+        self.assertFalse(agenda10["rows"][-1]["bullet"])
+        last10 = agenda10["rows"][-1]["lines"][-1]["baseline"]
+        self.assertLess(last10 + 4, rb.RIGHT_AGENDA_BOTTOM + 2)
+        self.assertLess(last10 + 4, rb.ITEMS_BOX_TOP)
         svg = self.renderer.build_svg(
             [], rb.ScheduleDay(1, plan10, ""), "今日行程",
             datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1,
         )
         self.assertIn("...尚有 4 項", svg)
 
-    def test_long_activity_truncated_to_width(self):
+    def test_agenda_wraps_real_daypilot_style_long_lines(self):
+        # 真實 DayPilot 週一 7 項（含長標題）：全部保留、最多折 2 行、不超出必帶物品框
+        lines = [
+            "09:00 liberead",
+            "10:00 每次2個影片/單字50個",
+            "13:30 鋼琴課",
+            "15:00 貓貓班(作業小考思考題紙本)",
+            "17:00 練吉他",
+            "18:00 outschool 課",
+            "20:00 歷史/地理/公民 課本習作/自修/影片",
+        ]
+        plan = "\n".join(lines)
+        ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, plan, ""), "今日行程", 1)
+        agenda = ctx["agenda"]
+        self.assertEqual(len(agenda["rows"]), 7)
+        self.assertGreaterEqual(agenda["font"], 28)  # 右欄寬，仍可用大字
+        font = self.renderer._font("medium", agenda["font"])
+        max_w = self.renderer.rw - rb.AGENDA_TEXT_OFFSET - 4
+        for orig, row in zip(lines, agenda["rows"]):
+            self.assertLessEqual(len(row["lines"]), 2)
+            joined = ""
+            for line in row["lines"]:
+                self.assertLessEqual(font.getlength(line["text"]), max_w + 0.01)
+                self.assertFalse(line["text"].endswith("…"))
+                joined += line["text"]
+            self.assertEqual(joined.replace(" ", ""), orig.replace(" ", ""))
+        last = agenda["rows"][-1]["lines"][-1]["baseline"]
+        self.assertLess(last + 4, rb.ITEMS_BOX_TOP)
+
+    def test_long_activity_truncated_when_even_min_font_overflow_wraps(self):
         long_item = "非常非常非常長的行程名稱" * 4
         ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, long_item, ""), "今日行程", 1)
-        text = ctx["agenda"]["rows"][0]["text"]
-        self.assertTrue(text.endswith("…"))
+        lines = [line["text"] for line in ctx["agenda"]["rows"][0]["lines"]]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[-1].endswith("…"))
         font = self.renderer._font("medium", ctx["agenda"]["font"])
-        self.assertLessEqual(font.getlength(text), self.renderer.lw - 24 - 4 + 0.01)
+        for text in lines:
+            self.assertLessEqual(font.getlength(text), self.renderer.rw - rb.AGENDA_TEXT_OFFSET - 4 + 0.01)
 
     def test_empty_agenda_shows_placeholder(self):
         day = rb.ScheduleDay(1, "", "")
@@ -571,20 +614,27 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertNotIn("尚無課表資料", svg)
         self.assertFalse(self.renderer._build_schedule_context(None, "今日行程", 1)["agenda"]["has_items"])
 
-    def test_badge_x_follows_title_width_without_overlap(self):
+    def test_right_title_and_badge_x_follow_title_width(self):
         day = rb.ScheduleDay(1, "鋼琴課", "")
         title_font = self.renderer._font("bold", rb.SCHED_TITLE_FONT)
         for title in ("今日行程", "明日行程", "下週一行程"):
             ctx = self.renderer._build_schedule_context(day, title, 1)
-            title_end = ctx["title_x"] + title_font.getlength(title)
-            self.assertGreaterEqual(ctx["badge_x"], title_end + 10)
-            self.assertLessEqual(ctx["badge_x"] + 56, self.renderer.lr)
+            title_end = self.renderer.rx + title_font.getlength(title)
+            self.assertGreaterEqual(ctx["right_badge_x"], title_end + 10)
+            self.assertLessEqual(ctx["right_badge_x"] + 56, self.renderer.rr)
             self.assertEqual(ctx["badge_text"], "週一")
+            self.assertEqual(ctx["left_title"], "待辦事項")
         ctx_today = self.renderer._build_schedule_context(day, "今日行程", 1)
         ctx_next = self.renderer._build_schedule_context(day, "下週一行程", 1)
-        self.assertGreater(ctx_next["badge_x"], ctx_today["badge_x"])
-        # 標題字型 30px：44 + 4*30 + 12 = 176
-        self.assertEqual(ctx_today["badge_x"], 176)
+        self.assertGreater(ctx_next["right_badge_x"], ctx_today["right_badge_x"])
+        # 標題字型 30px、rx=434（margin 20）：434 + 4*30 + 12 = 566
+        self.assertEqual(ctx_today["right_badge_x"], 566)
+        svg = self.renderer.build_svg(
+            [], day, "今日行程", datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1
+        )
+        self.assertIn('x="44" y="380" font-size="30" class="bold" fill="#000000">待辦事項<', svg)
+        self.assertIn('x="434" y="64" font-size="30" class="bold" fill="#000000">今日行程<', svg)
+        self.assertIn('x="566" y="42" width="56" height="28" rx="6" fill="#000000"', svg)
 
     def test_weekday_badge_supports_saturday_and_sunday(self):
         ctx6 = self.renderer._build_schedule_context(rb.ScheduleDay(6, "家族活動", ""), "今日行程", 6)
@@ -601,7 +651,8 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertEqual(box["lines"], ["運動服、水壺、直笛"])
         self.assertEqual(box["line_ys"], [650])
         self.assertEqual(box["label_y"], 618)
-        self.assertEqual((box["box_x"], box["box_y"], box["box_w"], box["box_h"]), (44, 592, 336, 96))
+        # 必帶物品框移到右欄下方（margin 20：rx=434、rw=560）
+        self.assertEqual((box["box_x"], box["box_y"], box["box_w"], box["box_h"]), (434, 592, 560, 96))
 
         empty = self.renderer._build_schedule_context(rb.ScheduleDay(1, "鋼琴課", ""), "今日行程", 1)
         self.assertFalse(empty["items_box"]["has_items"])
@@ -625,14 +676,14 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertEqual(box["line_ys"], [650, 680])
         font = self.renderer._font("bold", rb.ITEMS_FONT)
         for line in box["lines"]:
-            self.assertLessEqual(font.getlength(line), self.renderer.lw - 36 + 0.01)
+            self.assertLessEqual(font.getlength(line), self.renderer.rw - 36 + 0.01)
         self.assertTrue(box["lines"][-1].endswith("…"))
 
     def test_schedule_fonts_enlarged_one_level(self):
         ctx = self.renderer._build_schedule_context(rb.ScheduleDay(1, "鋼琴課", "運動服"), "今日行程", 1)
         self.assertEqual(ctx["title_font"], 30)
         self.assertEqual(ctx["badge_font"], 18)
-        self.assertEqual(ctx["agenda"]["font"], 28)
+        self.assertEqual(ctx["agenda"]["font"], 36)  # 單項行程在寬右欄用最大字級
         box = ctx["items_box"]
         self.assertEqual((box["label_font"], box["content_font"], box["empty_font"]), (18, 26, 24))
 
@@ -651,13 +702,14 @@ class TaskPlanTests(unittest.TestCase):
 
     def test_adaptive_row_heights(self):
         expected = {
-            1: (76, 1, 0),
-            5: (76, 5, 0),
-            7: (76, 7, 0),
-            8: (66, 8, 0),
-            9: (59, 9, 0),
-            10: (57, 8, 2),
-            25: (57, 8, 17),
+            1: (56, 1, 0),
+            5: (56, 5, 0),
+            6: (50, 6, 0),
+            7: (43, 7, 0),
+            8: (38, 8, 0),
+            9: (34, 9, 0),
+            10: (32, 8, 2),
+            25: (32, 8, 17),
         }
         for n, (row_h, shown, hidden) in expected.items():
             tasks = [_make_display(f"任務 {i}", order=i) for i in range(n)]
@@ -673,25 +725,37 @@ class TaskPlanTests(unittest.TestCase):
                 self.assertEqual(plan.overflow_text, "")
 
     def test_fonts_and_components_shrink_with_row_height(self):
-        m76 = self.renderer.build_metrics(76)
-        self.assertEqual((m76.task_font, m76.note_font, m76.capsule_font), (26, 18, 18))
-        self.assertEqual((m76.checkbox_size, m76.capsule_w, m76.capsule_h), (28, 64, 32))
-        self.assertEqual(m76.check_path, "M6,28 L12,34 L22,22")
-        self.assertEqual((m76.task_x, m76.capsule_x, m76.sep_y), (122, 44, 68))
+        m56 = self.renderer.build_metrics(56)
+        self.assertEqual((m56.task_font, m56.note_font, m56.capsule_font), (22, 13, 13))
+        self.assertEqual((m56.checkbox_size, m56.capsule_w, m56.capsule_h), (22, 44, 24))
+        self.assertEqual(m56.sep_y, 48)
+        self.assertEqual((m56.task_x, m56.capsule_x), (80, 28))
+        self.assertEqual(m56.check_path, "M5,28 L10,33 L17,24")
 
-        m66 = self.renderer.build_metrics(66)
-        self.assertEqual((m66.task_font, m66.note_font, m66.capsule_font), (23, 16, 16))
-        self.assertEqual((m66.checkbox_size, m66.capsule_w, m66.capsule_h), (24, 56, 28))
+        m48 = self.renderer.build_metrics(48)
+        self.assertEqual((m48.task_font, m48.note_font, m48.capsule_font), (22, 13, 13))
+        self.assertEqual(m48.sep_y, 40)
+        self.assertEqual((m48.task_x, m48.capsule_x), (80, 28))
 
-        m59 = self.renderer.build_metrics(59)
-        self.assertEqual((m59.task_font, m59.note_font, m59.capsule_font), (20, 14, 14))
-        self.assertEqual((m59.checkbox_size, m59.capsule_w, m59.capsule_h), (22, 50, 25))
+        m43 = self.renderer.build_metrics(43)
+        self.assertEqual((m43.task_font, m43.note_font, m43.capsule_font), (20, 12, 12))
+        self.assertEqual((m43.checkbox_size, m43.capsule_w, m43.capsule_h), (20, 39, 22))
 
-        m57 = self.renderer.build_metrics(57)
-        self.assertEqual((m57.task_font, m57.note_font, m57.capsule_font), (20, 14, 14))
-        self.assertEqual((m57.checkbox_size, m57.capsule_w, m57.capsule_h), (21, 48, 24))
+        m38 = self.renderer.build_metrics(38)
+        self.assertEqual((m38.task_font, m38.note_font, m38.capsule_font), (18, 12, 11))
+        self.assertEqual((m38.checkbox_size, m38.capsule_w, m38.capsule_h), (17, 35, 19))
+
+        m34 = self.renderer.build_metrics(34)
+        self.assertEqual((m34.task_font, m34.note_font, m34.capsule_font), (18, 12, 11))
+        self.assertEqual((m34.checkbox_size, m34.capsule_w, m34.capsule_h), (16, 34, 18))
+
+        m32 = self.renderer.build_metrics(32)
+        self.assertEqual((m32.task_font, m32.note_font, m32.capsule_font), (18, 12, 11))
+        self.assertEqual((m32.checkbox_size, m32.capsule_w, m32.capsule_h), (16, 34, 18))
+        self.assertEqual(m32.sep_y, 26)
+
         # 字型與元件只會隨列高縮小，不會放大
-        for prev, cur in ((m76, m66), (m66, m59), (m59, m57)):
+        for prev, cur in ((m56, m43), (m43, m38), (m38, m34), (m34, m32)):
             self.assertLessEqual(cur.task_font, prev.task_font)
             self.assertLessEqual(cur.note_font, prev.note_font)
             self.assertLessEqual(cur.checkbox_size, prev.checkbox_size)
@@ -717,10 +781,10 @@ class TaskPlanTests(unittest.TestCase):
         display = rb.select_tasks(rb.parse_tasks_csv(TASKS_CSV.read_text(encoding="utf-8")), date(2026, 12, 21))
         self.assertEqual(len(display), 11)
         plan = self.renderer.plan_tasks(display)
-        self.assertEqual(plan.metrics.row_h, 57)
+        self.assertEqual(plan.metrics.row_h, 32)
         self.assertEqual(len(plan.layouts), 8)
         self.assertEqual(plan.hidden_count, 3)
-        self.assertEqual(plan.overflow_y, 624)
+        self.assertEqual(plan.overflow_y, rb.TASKS_TOP + 8 * rb.ROW_H_MANY)
         self.assertEqual(plan.overflow_text, "...尚有 3 項未顯示")
         self.assertLessEqual(plan.overflow_y + plan.metrics.row_h, rb.TASKS_BOTTOM)
 
@@ -758,7 +822,10 @@ class TaskPlanTests(unittest.TestCase):
         self.assertNotIn('text-anchor="middle">逾期<', svg)
         self.assertIn('text-decoration="line-through"', svg)
         self.assertIn("已完成 1 / 3", svg)
-        self.assertIn("尚有 2 項未完成", svg)
+        # 新版右欄標題（30 Bold）與進度條位置；不再顯示「尚有 N 項未完成」副標題
+        self.assertIn('x="446" y="64" font-size="30" class="bold" fill="#000000">今日行程<', svg)
+        self.assertIn('x="64" y="380" font-size="30" class="bold" fill="#000000">待辦事項<', svg)
+        self.assertNotIn("項未完成", svg)
 
     def test_task_symbols_match_state(self):
         tasks = [
@@ -820,7 +887,7 @@ class TaskPlanTests(unittest.TestCase):
         ctx = self.renderer._build_tasks_context(tasks)
         self.assertEqual((ctx["total"], ctx["done"], ctx["undone"]), (5, 1, 4))
         self.assertEqual(ctx["progress_fill_w"], 32)
-        self.assertEqual(ctx["progress_fill_rx"], 6.0)
+        self.assertEqual(ctx["progress_fill_rx"], 5.0)
         self.assertTrue(ctx["has_tasks"])
         self.assertFalse(ctx["overflow"]["show"])
 
@@ -992,12 +1059,16 @@ class RenderOutputTests(unittest.TestCase):
         diff = ImageChops.difference(img_am, img_pm)
         bbox = diff.getbbox()
         self.assertIsNotNone(bbox)
-        # 差異只在左欄（氣象 + 行程），右欄待辦與標題完全相同
-        self.assertLess(bbox[1], 272)  # 氣象區有變
-        self.assertLessEqual(bbox[2], self.geo40.split_x)
-        self.assertLessEqual(bbox[3], rb.FOOTER_TOP)
-        right_box = (self.geo40.rx, 0, self.geo40.rr, rb.FOOTER_TOP)
-        self.assertEqual(img_am.crop(right_box).tobytes(), img_pm.crop(right_box).tobytes())
+        # 21:00 切換：左欄上方（日期/氣象）與右欄（今日行程→明日行程、星期徽章、行程清單、必帶物品）會變；
+        # 左欄下方待辦清單/進度與底部狀態列完全相同
+        self.assertLess(bbox[1], 344)  # 氣象/分隔線以上有變
+        self.assertLessEqual(bbox[3], rb.ITEMS_BOX_TOP + rb.ITEMS_BOX_H)
+        left_lower = (0, rb.LEFT_DIVIDER_Y, self.geo40.split_x, rb.FOOTER_TOP)
+        self.assertEqual(img_am.crop(left_lower).tobytes(), img_pm.crop(left_lower).tobytes())
+        footer = (0, rb.FOOTER_TOP, 1024, 758)
+        self.assertEqual(img_am.crop(footer).tobytes(), img_pm.crop(footer).tobytes())
+        right_col = (self.geo40.split_x, 0, 1024, rb.FOOTER_TOP)
+        self.assertNotEqual(img_am.crop(right_col).tobytes(), img_pm.crop(right_col).tobytes())
 
         svg_pm = self.renderer40.build_svg(
             rb.select_tasks(rb.parse_tasks_csv(self.tasks_csv), date(2026, 12, 21)),

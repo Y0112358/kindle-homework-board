@@ -63,8 +63,10 @@
   <!-- 左右黃金比例分隔虛線 -->
   <line x1="{{ split_x }}" y1="20" x2="{{ split_x }}" y2="712" stroke="#333333" stroke-width="2" stroke-dasharray="8 6" />
 
-  <!-- 左上：氣象資訊 -->
+  <!-- 左上：日期 + 氣象資訊 -->
   <g class="font-sans">
+    <text x="{{ lx }}" y="76" font-size="44" class="bold" fill="#000000" letter-spacing="-0.5">{{ date_text }}</text>
+    <text x="{{ weekday_x }}" y="74" font-size="30" class="bold" fill="#333333">({{ weekday_char }})</text>
     <text x="{{ lx }}" y="{{ w.place_y }}" font-size="{{ w.place_font }}" class="bold" fill="#333333">{{ w.place }}</text>
     {% if w.night %}
     <rect x="{{ w.badge_x }}" y="{{ w.badge_y }}" width="{{ w.badge_w }}" height="{{ w.badge_h }}" rx="4" fill="#000000" />
@@ -101,59 +103,20 @@
     {% endif %}
   </g>
 
-  <!-- 左欄上下黃金比例分隔虛線 -->
-  <line x1="{{ lx }}" y1="272" x2="{{ lr }}" y2="272" stroke="#666666" stroke-width="1.5" stroke-dasharray="5 5" />
+  <!-- 左欄上下分隔虛線 -->
+  <line x1="{{ lx }}" y1="344" x2="{{ lr }}" y2="344" stroke="#666666" stroke-width="1.5" stroke-dasharray="5 5" />
 
-  <!-- 左下：課表與必帶物品 -->
+  <!-- 左下：待辦事項（精簡任務列；進度條） -->
   <g class="font-sans">
-    <text x="{{ lx }}" y="{{ s.title_y }}" font-size="{{ s.title_font }}" class="bold" fill="#000000">{{ s.title }}</text>
-    {% if s.badge_text %}
-    <rect x="{{ s.badge_x }}" y="{{ s.badge_y }}" width="56" height="28" rx="6" fill="#000000" />
-    <text x="{{ s.badge_text_x }}" y="{{ s.badge_text_y }}" font-size="{{ s.badge_font }}" class="bold" fill="#FFFFFF" text-anchor="middle">{{ s.badge_text }}</text>
-    {% endif %}
-
-    {% if s.agenda.has_items %}
-    {% for item in s.agenda.rows %}
-    <circle cx="{{ s.agenda.bullet_cx }}" cy="{{ item.bullet_cy }}" r="{{ s.agenda.bullet_r }}" fill="#000000" />
-    <text x="{{ s.agenda.text_x }}" y="{{ item.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="#000000">{{ item.text }}</text>
-    {% endfor %}
-    {% if s.agenda.overflow.show %}
-    <text x="{{ s.agenda.text_x }}" y="{{ s.agenda.overflow.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="#555555">{{ s.agenda.overflow.text }}</text>
-    {% endif %}
-    {% else %}
-    <text x="{{ lx }}" y="362" font-size="22" class="medium" fill="#777777">{{ s.agenda.empty_text }}</text>
-    {% endif %}
-
-    {% if s.items_box.has_items %}
-    <rect x="{{ lx }}" y="592" width="{{ lw }}" height="96" rx="10" fill="#1A1A1A" />
-    <text x="{{ lx + 18 }}" y="{{ s.items_box.label_y }}" font-size="{{ s.items_box.label_font }}" class="bold" fill="#CCCCCC">必帶物品提醒</text>
-    {% for line in s.items_box.lines %}
-    <text x="{{ lx + 18 }}" y="{{ s.items_box.line_ys[loop.index0] }}" font-size="{{ s.items_box.content_font }}" class="bold" fill="#FFFFFF">{{ line }}</text>
-    {% endfor %}
-    {% else %}
-    <rect x="{{ lx }}" y="592" width="{{ lw }}" height="96" rx="10" fill="#FFFFFF" stroke="#999999" stroke-width="2" stroke-dasharray="6 4" />
-    <text x="{{ lx + lw / 2 }}" y="{{ s.items_box.empty_y }}" font-size="{{ s.items_box.empty_font }}" class="medium" fill="#777777" text-anchor="middle">無特別攜帶物品</text>
-    {% endif %}
-  </g>
-
-  <!-- 右欄：日期標題與待辦事項 -->
-  <g class="font-sans">
-    <text x="{{ rx }}" y="76" font-size="44" class="bold" fill="#000000" letter-spacing="-0.5">{{ date_text }}</text>
-    <text x="{{ weekday_x }}" y="74" font-size="30" class="bold" fill="#333333">({{ weekday_char }})</text>
-
-    <text x="{{ rr }}" y="52" font-size="18" class="bold" fill="#222222" text-anchor="end">已完成 {{ t.done }} / {{ t.total }}</text>
-    <rect x="{{ rr - 160 }}" y="64" width="160" height="12" rx="6" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
+    <text x="{{ lx }}" y="{{ s.title_y }}" font-size="{{ s.title_font }}" class="bold" fill="#000000">{{ s.left_title }}</text>
+    <text x="{{ lr }}" y="{{ progress_text_y }}" font-size="16" class="bold" fill="#222222" text-anchor="end">已完成 {{ t.done }} / {{ t.total }}</text>
+    <rect x="{{ lr - 160 }}" y="{{ progress_bar_y }}" width="160" height="10" rx="5" fill="#FFFFFF" stroke="#000000" stroke-width="2" />
     {% if t.progress_fill_w > 0 %}
-    <rect x="{{ rr - 160 }}" y="64" width="{{ t.progress_fill_w }}" height="12" rx="{{ t.progress_fill_rx }}" fill="#000000" />
+    <rect x="{{ lr - 160 }}" y="{{ progress_bar_y }}" width="{{ t.progress_fill_w }}" height="10" rx="{{ t.progress_fill_rx }}" fill="#000000" />
     {% endif %}
-
-    <line x1="{{ rx }}" y1="104" x2="{{ rr }}" y2="104" stroke="#000000" stroke-width="3" />
-
-    <text x="{{ rx }}" y="144" font-size="24" class="bold" fill="#000000">待辦事項</text>
-    <text x="{{ rr }}" y="142" font-size="16" class="medium" fill="#555555" text-anchor="end">尚有 {{ t.undone }} 項未完成</text>
 
     {% for row in t.rows %}
-    <g transform="translate({{ rx }}, {{ row.y0 }})">
+    <g transform="translate({{ lx }}, {{ row.y0 }})">
       {% if row.symbol == 'done' %}
       <rect x="0" y="{{ m.cb_top }}" width="{{ m.checkbox_size }}" height="{{ m.checkbox_size }}" rx="{{ m.checkbox_radius }}" fill="#555555" stroke="#555555" stroke-width="{{ m.checkbox_stroke }}" />
       <path d="{{ m.check_path }}" fill="none" stroke="#FFFFFF" stroke-width="{{ m.check_stroke }}" stroke-linecap="round" stroke-linejoin="round" />
@@ -179,21 +142,54 @@
       <text x="{{ m.task_x }}" y="{{ m.task_text_y }}" font-size="{{ m.task_font }}" class="bold" fill="#000000">{{ row.text }}</text>
       {% endif %}
       {% if row.note %}
-      <text x="{{ rw }}" y="{{ m.note_text_y }}" font-size="{{ m.note_font }}" class="medium" fill="#555555" text-anchor="end">{{ row.note }}</text>
+      <text x="{{ lw }}" y="{{ m.note_text_y }}" font-size="{{ m.note_font }}" class="medium" fill="#555555" text-anchor="end">{{ row.note }}</text>
       {% endif %}
-      <line x1="0" y1="{{ m.sep_y }}" x2="{{ rw }}" y2="{{ m.sep_y }}" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
+      <line x1="0" y1="{{ m.sep_y }}" x2="{{ lw }}" y2="{{ m.sep_y }}" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
     </g>
     {% endfor %}
 
     {% if t.overflow.show %}
-    <g transform="translate({{ rx }}, {{ t.overflow.y0 }})">
-      <text x="{{ rw / 2 }}" y="{{ t.overflow.text_y }}" font-size="18" class="medium" fill="#555555" text-anchor="middle">{{ t.overflow.text }}</text>
-      <line x1="0" y1="{{ t.overflow.sep_y }}" x2="{{ rw }}" y2="{{ t.overflow.sep_y }}" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
+    <g transform="translate({{ lx }}, {{ t.overflow.y0 }})">
+      <text x="{{ lw / 2 }}" y="{{ t.overflow.text_y }}" font-size="18" class="medium" fill="#555555" text-anchor="middle">{{ t.overflow.text }}</text>
+      <line x1="0" y1="{{ t.overflow.sep_y }}" x2="{{ lw }}" y2="{{ t.overflow.sep_y }}" stroke="#DDDDDD" stroke-width="1.5" stroke-dasharray="4 4" />
     </g>
     {% endif %}
 
     {% if not t.has_tasks %}
-    <text x="{{ rx + rw / 2 }}" y="444" font-size="28" class="medium" fill="#666666" text-anchor="middle">今天沒有作業，好好休息！</text>
+    <text x="{{ lx + lw / 2 }}" y="520" font-size="22" class="medium" fill="#666666" text-anchor="middle">今天沒有作業，好好休息！</text>
+    {% endif %}
+  </g>
+
+  <!-- 右欄：今日行程（星期徽章）＋行程清單；底部攜帶物品框 -->
+  <g class="font-sans">
+    <text x="{{ rx }}" y="{{ right_title_y }}" font-size="{{ s.title_font }}" class="bold" fill="#000000">{{ s.title }}</text>
+    {% if s.badge_text %}
+    <rect x="{{ s.right_badge_x }}" y="{{ s.right_badge_y }}" width="56" height="28" rx="6" fill="#000000" />
+    <text x="{{ s.right_badge_text_x }}" y="{{ s.right_badge_text_y }}" font-size="{{ s.badge_font }}" class="bold" fill="#FFFFFF" text-anchor="middle">{{ s.badge_text }}</text>
+    {% endif %}
+
+    {% if s.agenda.has_items %}
+    {% for row in s.agenda.rows %}
+    {% if row.bullet %}
+    <circle cx="{{ s.agenda.bullet_cx }}" cy="{{ row.bullet_cy }}" r="{{ s.agenda.bullet_r }}" fill="#FFFFFF" stroke="#000000" stroke-width="2.5" />
+    {% endif %}
+    {% for line in row.lines %}
+    <text x="{{ s.agenda.text_x }}" y="{{ line.baseline }}" font-size="{{ s.agenda.font }}" class="medium" fill="{% if row.overflow %}#555555{% else %}#000000{% endif %}">{{ line.text }}</text>
+    {% endfor %}
+    {% endfor %}
+    {% else %}
+    <text x="{{ rx }}" y="{{ s.agenda.empty_baseline }}" font-size="{{ s.agenda.empty_font }}" class="medium" fill="#777777">{{ s.agenda.empty_text }}</text>
+    {% endif %}
+
+    {% if s.items_box.has_items %}
+    <rect x="{{ s.items_box.box_x }}" y="{{ s.items_box.box_y }}" width="{{ s.items_box.box_w }}" height="{{ s.items_box.box_h }}" rx="10" fill="#1A1A1A" />
+    <text x="{{ s.items_box.box_x + 18 }}" y="{{ s.items_box.label_y }}" font-size="{{ s.items_box.label_font }}" class="bold" fill="#CCCCCC">必帶物品提醒</text>
+    {% for line in s.items_box.lines %}
+    <text x="{{ s.items_box.box_x + 18 }}" y="{{ s.items_box.line_ys[loop.index0] }}" font-size="{{ s.items_box.content_font }}" class="bold" fill="#FFFFFF">{{ line }}</text>
+    {% endfor %}
+    {% else %}
+    <rect x="{{ s.items_box.box_x }}" y="{{ s.items_box.box_y }}" width="{{ s.items_box.box_w }}" height="{{ s.items_box.box_h }}" rx="10" fill="#FFFFFF" stroke="#999999" stroke-width="2" stroke-dasharray="6 4" />
+    <text x="{{ s.items_box.box_x + s.items_box.box_w / 2 }}" y="{{ s.items_box.empty_y }}" font-size="{{ s.items_box.empty_font }}" class="medium" fill="#777777" text-anchor="middle">無特別攜帶物品</text>
     {% endif %}
   </g>
 

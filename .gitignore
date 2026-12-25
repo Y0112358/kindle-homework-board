@@ -10,3 +10,6 @@ dist/
 # 編輯器
 .vscode/
 .idea/
+
+# 本機秘密（DayPilot 服務帳戶金鑰等；絕不可提交）
+/KEY.txt

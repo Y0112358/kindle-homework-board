@@ -83,14 +83,19 @@ WEATHER_POP_FONT = 28
 WEATHER_ADVICE_FONT = 20
 WEATHER_PILL_W, WEATHER_PILL_H = 204, 40
 
-# ---- 課表區（2026-12-25 放大一級 +2~4px） ----
+# ---- 行程區（v2.3：左欄下方，日期移到左欄上方；無節次） ----
 SCHED_TITLE_FONT = 30
 SCHED_BADGE_FONT = 18
-SCHED_PERIOD_FONT = 28
-SCHED_NUM_FONT = 20
-SCHED_PERIOD_TOP = 340
-SCHED_PERIOD_ROW_H_WIDE = 42
-SCHED_PERIOD_ROW_H_COMPACT = 34
+SCHED_TITLE_Y = 380
+SCHED_BADGE_TOP = 358
+SCHED_BADGE_TEXT_Y = 378
+LEFT_DIVIDER_Y = 344
+# 右欄「今日行程」清單（y 96~578，寬 rw）
+RIGHT_AGENDA_TOP = 96
+RIGHT_AGENDA_BOTTOM = 580
+AGENDA_TEXT_OFFSET = 28
+AGENDA_MAX_FONT = 36
+AGENDA_MIN_FONT = 18
 ITEMS_BOX_TOP, ITEMS_BOX_H = 592, 96
 ITEMS_LABEL_FONT = 18
 ITEMS_FONT = 26
@@ -111,23 +116,25 @@ HEART_PATH = (
     "C23,2.5 26,5.2 26,9 C26,17 14,25 14,25 Z"
 )
 
-# ---- 待辦區 ----
-TASKS_TOP = 168
+# ---- 待辦區（v2.4：左欄下方精簡列；右欄為「今日行程」） ----
+TASKS_TOP = 394
 TASKS_BOTTOM = 700
-ROWS_HEIGHT = TASKS_BOTTOM - TASKS_TOP  # 532
+RIGHT_TITLE_Y = 64
+PROGRESS_BAR_W = 160
+PROGRESS_BAR_H = 10
+PROGRESS_TEXT_Y = 366
+PROGRESS_BAR_Y = 372
 DATE_FONT_SIZE = 44
 WEEKDAY_FONT_SIZE = 30
-PROGRESS_BAR_W, PROGRESS_BAR_H = 160, 12
-TODO_TITLE_FONT_SIZE = 24
-TASK_COUNT_FONT_SIZE = 18
-UNDONE_FONT_SIZE = 16
-EMPTY_TASKS_FONT_SIZE = 28
+EMPTY_TASKS_FONT_SIZE = 22
 
-BASE_ROW_H = 76
-MAX_ROWS_SINGLE = 7
-ROW_H_8 = 66  # 8 筆：532 // 8
-ROW_H_9 = 59  # 9 筆：532 // 9
-ROW_H_MANY = 57  # >9 筆：列高 57（縮小 0.75 倍），顯示 8 筆＋溢位列
+BASE_ROW_H = 48  # 精簡列基準高度（字型 22px、核取方塊 22px、膠囊 44×24）
+ROW_H_5_OR_LESS = 56
+ROW_H_6 = 50
+ROW_H_7 = 43
+ROW_H_8 = 38
+ROW_H_9 = 34
+ROW_H_MANY = 32  # >9 筆：列高 32，顯示 8 筆＋溢位列
 VISIBLE_ROWS_MANY = 8
 OVERFLOW_FONT_SIZE = 18
 
@@ -845,29 +852,32 @@ class BoardRenderer:
 
     @staticmethod
     def build_metrics(row_h: int) -> TaskMetrics:
-        """依列高（76 → 66/59/57）等比例縮小待辦列所有元件尺寸。"""
-        scale = row_h / BASE_ROW_H
-        cy = _round(28 * scale)
-        cb_size = max(16, _round(28 * scale))
-        cb_stroke = max(2.5, round(3.0 * scale, 1))
-        check_stroke = max(2.5, round(3.5 * scale, 1))
+        """左欄精簡待辦列尺寸：以列高 48 為基準（字型 22、核取方塊 22、膠囊 44×24），
+        列高更小時等比例縮小；列高 >=48 時維持基準尺寸不放大。"""
+        scale = min(1.0, row_h / float(BASE_ROW_H))
+        cy = row_h // 2
+        cb_size = max(16, _round(22 * scale))
+        cb_stroke = max(2.2, round(2.8 * scale, 1))
+        check_stroke = max(2.2, round(3.0 * scale, 1))
+        cb_top = cy - cb_size // 2
 
-        def p(v: float) -> int:  # 打勾路徑座標（以 28px 方框為基準縮放）
-            return _round(v * cb_size / 28.0)
+        def p(v: float) -> int:  # 打勾路徑（以 22px 方框為基準縮放）
+            return _round(v * cb_size / 22.0)
 
-        check_path = f"M{p(6)},{p(28)} L{p(12)},{p(34)} L{p(22)},{p(22)}"
+        check_path = f"M{p(5)},{cb_top + p(11)} L{p(10)},{cb_top + p(16)} L{p(17)},{cb_top + p(7)}"
 
-        task_font = max(18, _round(26 * scale))
-        note_font = max(13, _round(18 * scale))
-        cap_font = max(12, _round(18 * scale))
-        cap_w = max(32, _round(64 * scale))
-        cap_h = max(18, _round(32 * scale))
-        cap_x = _round(44 * scale)
-        cap_r = max(3, _round(6 * scale))
-        task_x = _round(122 * scale)
+        task_font = max(18, _round(22 * scale))
+        note_font = max(12, _round(13 * scale))
+        cap_font = max(11, _round(13 * scale))
+        cap_w = max(34, _round(44 * scale))
+        cap_h = max(18, _round(24 * scale))
+        cap_x = _round(28 * scale)
+        cap_r = max(2, _round(4 * scale))
+        task_x = _round(80 * scale)
         routine_scale = cb_size / 28.0
-        routine_transform = f"translate(0, {cy - cb_size // 2}) scale({routine_scale:.4f})"
-        routine_stroke_width = round(3.0 / routine_scale, 2)
+        routine_transform = f"translate(0, {cb_top}) scale({routine_scale:.4f})"
+        routine_stroke_width = round(2.8 / routine_scale, 2)
+        sep_y = row_h - (8 if row_h >= 48 else 6)
 
         return TaskMetrics(
             row_h=row_h,
@@ -876,11 +886,11 @@ class BoardRenderer:
             note_font=note_font,
             capsule_font=cap_font,
             checkbox_size=cb_size,
-            checkbox_radius=max(2, _round(4 * scale)),
+            checkbox_radius=max(2, _round(3.5 * scale)),
             checkbox_stroke=cb_stroke,
             check_stroke=check_stroke,
             check_path=check_path,
-            cb_top=cy - cb_size // 2,
+            cb_top=cb_top,
             capsule_x=cap_x,
             capsule_w=cap_w,
             capsule_h=cap_h,
@@ -891,9 +901,9 @@ class BoardRenderer:
             task_x=task_x,
             task_text_y=cy + _round(0.30 * task_font),
             note_text_y=cy + _round(0.38 * note_font),
-            note_gap=_round(16 * scale),
+            note_gap=max(6, _round(8 * scale)),
             cy=cy,
-            sep_y=_round(68 * scale),
+            sep_y=sep_y,
             routine_transform=routine_transform,
             routine_scale=routine_scale,
             routine_stroke_width=routine_stroke_width,
@@ -916,12 +926,12 @@ class BoardRenderer:
         note = ""
         note_w = 0.0
         if raw_note:
-            max_note_w = max(40, _round(self.rw * 0.35))
+            max_note_w = max(30, _round(self.lw * 0.30))
             note = truncate_to_width(raw_note, note_font, max_note_w)
             note_w = note_font.getlength(note) if note else 0.0
 
         reserved = (note_w + metrics.note_gap) if note else 0.0
-        task_max_w = max(60.0, self.rw - metrics.task_x - reserved - 4)
+        task_max_w = max(50.0, self.lw - metrics.task_x - reserved - 4)
         text = truncate_to_width(raw_task, self._font(task_weight, metrics.task_font), task_max_w)
         return text, note, cap_label
 
@@ -935,10 +945,14 @@ class BoardRenderer:
         """
         n = len(tasks)
         if n == 0:
-            return TaskPlan(layouts=(), hidden_count=0, metrics=self.build_metrics(BASE_ROW_H))
+            return TaskPlan(layouts=(), hidden_count=0, metrics=self.build_metrics(ROW_H_5_OR_LESS))
 
-        if n <= MAX_ROWS_SINGLE:
-            row_h, visible = BASE_ROW_H, n
+        if n <= 5:
+            row_h, visible = ROW_H_5_OR_LESS, n
+        elif n == 6:
+            row_h, visible = ROW_H_6, 6
+        elif n == 7:
+            row_h, visible = ROW_H_7, 7
         elif n == 8:
             row_h, visible = ROW_H_8, 8
         elif n == 9:
@@ -1044,30 +1058,105 @@ class BoardRenderer:
             "advice_text": advice_text,
             "advice_emphasis": bool(advice.get("emphasis")),
             "show_advice": bool(has and advice_text),
-            "place_y": 48,
+            "place_y": 122,
             "badge_x": self.lr - 64,
-            "badge_y": 30,
+            "badge_y": 104,
             "badge_w": 64,
             "badge_h": 24,
             "badge_text_x": self.lr - 32,
-            "badge_text_y": 47,
+            "badge_text_y": 121,
             "icon_x": self.lx,
-            "icon_y": 68,
+            "icon_y": 140,
             "desc_x": self.lx + 106,
-            "desc_y": 90,
+            "desc_y": 162,
             "temp_x": self.lx + 104,
-            "temp_y": 146,
+            "temp_y": 218,
             "feels_x": self.lx + 106,
-            "feels_y": 176,
+            "feels_y": 246,
             "rain_x": self.lx,
-            "rain_y": 206,
+            "rain_y": 278,
             "pop_label_y": 12,
-            "pop_value_y": 40,
+            "pop_value_y": 38,
             "pill_x": pill_x,
-            "pill_y": 206,
+            "pill_y": 278,
             "pill_w": WEATHER_PILL_W,
             "pill_h": WEATHER_PILL_H,
         }
+
+    def _plan_agenda(self, items: Sequence[str]) -> dict:
+        """右欄「今日行程」清單：在 y 96~578、寬 rw 的空間中自動選最大字級、
+        長行可折 2 行；超過 7 項顯示前 6 項＋「...尚有 N 項」。"""
+        text_x = self.rx + AGENDA_TEXT_OFFSET
+        bullet_cx = self.rx + 10
+        base = {
+            "has_items": bool(items),
+            "text_x": text_x,
+            "bullet_cx": bullet_cx,
+            "bullet_r": 5.0,
+            "empty_text": "無行程安排",
+            "empty_font": 26,
+            "empty_baseline": RIGHT_AGENDA_TOP + 44,
+            "rows": [],
+            "font": 26,
+        }
+        if not items:
+            return base
+
+        n = len(items)
+        visible = n if n <= 7 else 6
+        hidden = 0 if n <= 7 else n - 6
+        show = list(items[:visible])
+        max_w = max(60, self.rw - AGENDA_TEXT_OFFSET - 4)
+        height = RIGHT_AGENDA_BOTTOM - RIGHT_AGENDA_TOP
+
+        chosen = None
+        for font_size in range(AGENDA_MAX_FONT, AGENDA_MIN_FONT - 1, -1):
+            font = self._font("medium", font_size)
+            line_h = max(18, _round(font_size * 1.16))
+            gap = max(4, _round(font_size * 0.22))
+            row_lines = [wrap_text(txt, font, max_w, 2) for txt in show]
+            if hidden:
+                row_lines.append([f"...尚有 {hidden} 項"])
+            total = sum(len(lines) for lines in row_lines) * line_h + gap * (len(row_lines) - 1)
+            if total <= height:
+                chosen = (font_size, line_h, gap, row_lines)
+                break
+
+        if chosen is None:
+            font_size = AGENDA_MIN_FONT
+            font = self._font("medium", font_size)
+            line_h, gap = 21, 4
+            row_lines = [wrap_text(txt, font, max_w, 2) for txt in show]
+            if hidden:
+                row_lines.append([f"...尚有 {hidden} 項"])
+            chosen = (font_size, line_h, gap, row_lines)
+
+        font_size, line_h, gap, row_lines = chosen
+        rows = []
+        y = RIGHT_AGENDA_TOP
+        baseline_offset = _round(line_h * 0.78)
+        bullet_offset = _round(line_h * 0.5)
+        for idx, lines in enumerate(row_lines):
+            is_overflow = hidden > 0 and idx == len(row_lines) - 1
+            rows.append(
+                {
+                    "overflow": is_overflow,
+                    "bullet": not is_overflow,
+                    "bullet_cy": y + bullet_offset,
+                    "lines": [
+                        {"text": line, "baseline": y + baseline_offset + j * line_h}
+                        for j, line in enumerate(lines)
+                    ],
+                }
+            )
+            y += len(lines) * line_h + gap
+
+        base.update({
+            "font": font_size,
+            "bullet_r": max(4.5, round(font_size * 0.16, 1)),
+            "rows": rows,
+        })
+        return base
 
     def _build_schedule_context(
         self,
@@ -1077,57 +1166,7 @@ class BoardRenderer:
     ) -> dict:
         title = (title or "今日行程").strip()
         agenda_items = split_daily_plan(day.periods if day else "")
-        n = len(agenda_items)
-
-        # 依行程數量調整字型與列高：1~4 項 28px/46、5 項 26px/42、6 項 24px/38、
-        # 7 項 22px/34；超過 7 項只顯示前 6 項＋第 7 列「...尚有 N 項」。
-        if n <= 4:
-            font_size, row_h, visible, hidden = 28, 46, n, 0
-        elif n == 5:
-            font_size, row_h, visible, hidden = 26, 42, 5, 0
-        elif n == 6:
-            font_size, row_h, visible, hidden = 24, 38, 6, 0
-        elif n == 7:
-            font_size, row_h, visible, hidden = 22, 34, 7, 0
-        else:
-            font_size, row_h, visible, hidden = 22, 34, 6, n - 6
-
-        agenda_top = 332
-        baseline_offset = _round(row_h / 2.0 + 0.35 * font_size)
-        item_font = self._font("medium", font_size)
-        text_x = self.lx + 24
-        max_item_w = max(40, self.lw - 24 - 4)
-
-        rows = []
-        for i, raw in enumerate(agenda_items[:visible]):
-            row_top = agenda_top + i * row_h
-            rows.append(
-                {
-                    "text": truncate_to_width(raw, item_font, max_item_w),
-                    "baseline": row_top + baseline_offset,
-                    "bullet_cy": row_top + row_h // 2,
-                }
-            )
-
-        overflow = {"show": False, "text": "", "baseline": 0}
-        if hidden > 0:
-            row_top = agenda_top + visible * row_h
-            overflow = {
-                "show": True,
-                "text": f"...尚有 {hidden} 項",
-                "baseline": row_top + baseline_offset,
-            }
-
-        agenda = {
-            "has_items": n > 0,
-            "font": font_size,
-            "rows": rows,
-            "bullet_cx": self.lx + 8,
-            "bullet_r": 4,
-            "text_x": text_x,
-            "empty_text": "無行程安排",
-            "overflow": overflow,
-        }
+        agenda = self._plan_agenda(agenda_items)
 
         target_weekday: Optional[int] = None
         if weekday in WEEKDAY_NAMES:
@@ -1137,26 +1176,27 @@ class BoardRenderer:
         badge_text = WEEKDAY_NAMES.get(target_weekday, "") if target_weekday else ""
 
         title_font = self._font("bold", SCHED_TITLE_FONT)
-        badge_x = self.lx + _round(title_font.getlength(title)) + 12
-        badge_x = min(badge_x, self.lr - 56)
+        right_badge_x = self.rx + _round(title_font.getlength(title)) + 12
+        right_badge_x = min(right_badge_x, self.rr - 56)
 
         items_text = " ".join(day.items.split()) if day else ""
         has_items = bool(items_text)
         lines: list[str] = []
         if has_items:
-            lines = wrap_text(items_text, self._font("bold", ITEMS_FONT), max(40, self.lw - 38), 2)
+            lines = wrap_text(items_text, self._font("bold", ITEMS_FONT), max(40, self.rw - 38), 2)
 
         return {
-            "title": title,
+            "title": title,                 # 今日行程／明日行程／下週一行程（顯示在右欄標題）
+            "left_title": "待辦事項",       # 左欄下方標題（依使用者指定與附圖對調）
             "title_font": SCHED_TITLE_FONT,
             "badge_font": SCHED_BADGE_FONT,
             "title_x": self.lx,
-            "title_y": 316,
+            "title_y": SCHED_TITLE_Y,
             "badge_text": badge_text,
-            "badge_x": badge_x,
-            "badge_y": 294,
-            "badge_text_x": badge_x + 28,
-            "badge_text_y": 314,
+            "right_badge_x": right_badge_x,
+            "right_badge_y": 42,
+            "right_badge_text_x": right_badge_x + 28,
+            "right_badge_text_y": 62,
             "agenda": agenda,
             "items_box": {
                 "has_items": has_items,
@@ -1167,9 +1207,9 @@ class BoardRenderer:
                 "line_ys": [650, 680][: len(lines)],
                 "label_y": 618,
                 "empty_y": 647,
-                "box_x": self.lx,
+                "box_x": self.rx,
                 "box_y": ITEMS_BOX_TOP,
-                "box_w": self.lw,
+                "box_w": self.rw,
                 "box_h": ITEMS_BOX_H,
             },
         }
@@ -1181,7 +1221,7 @@ class BoardRenderer:
         plan = self.plan_tasks(tasks)
         m = plan.metrics
         progress_fill_w = _round(PROGRESS_BAR_W * done / total) if total else 0
-        progress_fill_rx = min(6.0, progress_fill_w / 2.0) if progress_fill_w > 0 else 0
+        progress_fill_rx = min(5.0, progress_fill_w / 2.0) if progress_fill_w > 0 else 0
 
         rows = []
         for layout in plan.layouts:
@@ -1284,7 +1324,7 @@ class BoardRenderer:
         date_text = f"{now.year}/{now.month:02d}/{now.day:02d}"
         weekday_char = WEEKDAY_CHARS[now.isoweekday()]
         date_font = self._font("bold", DATE_FONT_SIZE)
-        weekday_x = self.rx + _round(date_font.getlength(date_text)) + 16
+        weekday_x = self.lx + _round(date_font.getlength(date_text)) + 16
 
         tasks_ctx = self._build_tasks_context(tasks)
         metrics = tasks_ctx["plan"].metrics
@@ -1302,6 +1342,9 @@ class BoardRenderer:
             "date_text": date_text,
             "weekday_char": weekday_char,
             "weekday_x": weekday_x,
+            "progress_text_y": PROGRESS_TEXT_Y,
+            "progress_bar_y": PROGRESS_BAR_Y,
+            "right_title_y": RIGHT_TITLE_Y,
             "w": self._build_weather_context(weather, now),
             "s": self._build_schedule_context(schedule_day, schedule_title, schedule_weekday),
             "t": {k: v for k, v in tasks_ctx.items() if k != "plan"},

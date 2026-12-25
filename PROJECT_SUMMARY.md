@@ -563,3 +563,43 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
   `board-assets` 維持單一 amend commit；線上 PNG HTTP 200、43,121 bytes、758×1024 L。
 - 目前線上圖左欄顯示「今日行程 週五 / 無行程安排 / 無特別攜帶物品」（因為使用者尚未在網頁填每週行程；填好後儲存並按立即更新看板即可看到行程列表）。
 - 線上實際回報電量已更新為 99%（sync 14:31），確認 update.sh 的 `REPORT_URL` 修正與 GAS status 串接正常。
+
+### 8.9 v2.4 DayPilot 整合、控制網頁改版與新看板版面（2026-12-25 深夜）
+
+使用者提供 `Kindle_calendar1/`（另一位作者在 v2.2 上新增的 `gas/DayPilotSync.gs`、`tests/daypilot_sync_test.js`、Setup/Code 選單）與 `KEY.txt`（內含 `DAY_PILOT_SA_KEY` 服務帳戶 JSON 與 `DAY_PILOT_UID`），要求：
+1. 行程完全以 DayPilot 為主，整合進主專案並部署到 GAS；
+2. 行程以 DayPilot 為主並更新控制網頁；
+3. 看板排版改成附圖的新樣子（過程中經 AskUserQuestion 與多次回饋確認：左欄下方「待辦事項」精簡任務列＋進度；右欄上方「今日行程」＋星期徽章＋DayPilot 行程清單；必帶物品框移到右下；標題與內容對應正確）。
+
+**DayPilot 資料源實測（KEY.txt）**
+- 用 `KEY.txt` 的服務帳戶 JWT（RS256，Node crypto 簽章）換 access token → HTTP 200。
+- GET `projects/daypilot-608e2/databases/(default)/documents/users/{UID}/save/main` → HTTP 200，`fields.data.stringValue` 約 48,815 bytes JSON，含 `weeklyMissions`（週一 11 筆、週二 10、週三 9、週四 10、週五 8、週六 9、週日 6）、`completedLog`、`unableLog`、`projects` 等。
+- 用 `dpBuildDesired_` 實際轉換得到：每日有時間行程 週一 7、週二 6、週三 5、週四 3、週五 4、週六 5、週日 2；本週 `dp_` 任務 32 筆；今日（12/25）行程 `10:00 每次2個影片/單字50個`、`13:00 國文1課/文史1/文言文2/翰林影片`、`17:00 練吉他`、`17:20 練鋼琴`。`items` 維持手動不被覆寫。
+- 未帶 token 的 Firestore 請求回 403，確認必須有憑證；`KEY.txt` 已加入 `.gitignore`（`/KEY.txt`），絕不可提交。
+
+**GAS 整合（部署版本 6）**
+- 主專案 `gas/` 加入 `DayPilotSync.gs`（另一位作者完整程式）與 `tests/daypilot_sync_test.js`，合併 `Code.gs`（屬性說明）與 `Setup.gs`（選單：⟳ 立即同步 DayPilot 行程／③ 安裝 DayPilot 每 15 分鐘同步／✕ 移除；`setupAll()` 自動安裝同步觸發器）。
+- `Code.gs` 新增 `updateScheduleItemsWeek(pin, rows)`：只更新 `Schedule.items`（必帶物品），weekday 1～7，缺少的列且 items 非空時自動新增（periods 留空），**完全不動 DayPilot 同步的 `Schedule.periods`**；供網頁「每週行程」頁使用。
+- 測試 `tests/daypilot_sync_test.js` 新增 `testUpdateScheduleItemsWeek`，全部 **8 項 PASS**。
+- `clasp push --force`、版本 6、更新原 deployment；線上 HTML 已確認包含「DayPilot 自動同步」「儲存整週必帶物品」「updateScheduleItemsWeek」「day-schedule-readonly」。
+- **尚待使用者手動做的事**：在 Apps Script 專案設定→指令碼屬性貼上 `DAY_PILOT_SA_KEY`（KEY.txt 第 2～14 行的 JSON）與 `DAY_PILOT_UID`（最後一行值）→ 重新整理試算表 → 看板管理 →「⟳ 立即同步 DayPilot 行程」（第一次授權 UrlFetchApp）→「③ 安裝 DayPilot 每 15 分鐘同步」。完成後 Schedule/Tasks 會由 DayPilot 填入，下一次 workflow 產圖就會看到真實行程。
+
+**控制網頁（`gas/Index.html`）**
+- 分頁維持「待辦事項」與「每週行程」；底部分頁列最右側深色「⟳ 立即更新看板」按鈕（v2.2 已改，冷卻時顯示秒數）。
+- 待辦事項頁上方「當日行程」卡片會顯示 DayPilot 同步的 `HH:mm 任務名稱` 與必帶物品；`dp_` 任務也會出現在待辦清單（修改將於下次同步被覆寫）。
+- 每週行程頁改為 **DayPilot 行程唯讀＋必帶物品可編輯**：每天顯示「行程（DayPilot 自動同步，唯讀）」灰色虛線框清單（無行程顯示「尚無行程（等待 DayPilot 同步）」）與「必帶物品（可編輯）」textarea；按鈕改為「儲存整週必帶物品」，呼叫 `updateScheduleItemsWeek`（只送 weekday/items），成功後更新本地 items 並重繪當日行程卡片。
+- 用 headless Chrome + mock 後端截圖與互動測試：週表格已無 `textarea.day-plan-input`、有 7 個 `.day-schedule-readonly`；修改週五必帶物品儲存 → `updateScheduleItemsWeek` 收到 7 筆 rows、`wd5={weekday:5,items:"吉他、鉛筆盒、水壺"}`、不含 periods；切回待辦頁「當日行程（週五）」同步顯示新 items 與 DayPilot 行程。
+
+**看板版面 v2.4（`renderer/render_board.py`、`renderer/templates/board.svg.j2`）**
+- 經過三輪調整（v2.3 初版→標題互換版→最終內容依標題正確配置）：
+  - **左欄上方**：日期 `YYYY/MM/DD`（44 Bold）＋`(五)`（30 Bold）移到最上方；氣象區整體下移（地區 122、圖示 140、描述 162、高低溫 218、體感 246、降雨/膠囊 278），左欄分隔虛線 y=344。
+  - **左欄下方「待辦事項」**（30 Bold，y=380）：標題右側 `已完成 X / Y` 16 Bold（基線 366）＋進度條 160×10（y=372）；任務列從 y=394 開始、寬 lw（328@M40）。
+    改為**精簡列**：基準列高 48px（任務 22 Bold、核取方塊 22、科目膠囊 44×24 字 13、備註 13 Medium 右對齊、符號/打勾/愛心依 22px 縮放）；
+    依筆數列高：1–5 筆 56、6 筆 50、7 筆 43、8 筆 38、9 筆 34、>9 筆 32（顯示 8 筆＋第 9 列 `...尚有 N 項未顯示`），字型與元件等比例縮小（下限任務 18、備註 12、膠囊 11）。長文字以「…」截斷。1–5 筆常用狀態字級 22。
+  - **右欄上方「今日行程」**（`今日行程／明日行程／下週一行程`，21:00 前今日、21:00 起明日、週日 21:00 後「下週一行程」）30 Bold y=64＋星期徽章（1..7，18 Bold，x 依標題寬度動態、y=42）。
+    行程清單在 y 96–578、寬 rw 的寬敞區域：空心圓項目符號（半徑隨字級 4.5–5.8）＋文字，自動選最大字級 36→18px 使內容放入（可折 2 行、完整顯示不截斷），超過 7 項顯示前 6 項＋灰字 `...尚有 N 項`；無行程「無行程安排」26 Medium。
+    用真實 DayPilot 資料驗證：週一 7 項（含 `15:00 貓貓班(作業小考思考題紙本)`、`20:00 歷史/地理/公民 課本習作/自修/影片`）以 36px 完整顯示（2 項自動折 2 行）；週五 4 項同樣完整。
+  - **右欄下方必帶物品框**（x=rx、y=592、寬 rw=560/548、高 96）：非空 `#1A1A1A` 底＋必帶物品提醒 18＋白 26 Bold 最多 2 行；空為虛線框「無特別攜帶物品」24 Medium。
+  - 底部狀態列（來源文字、圖例、Sync、電池）不變；`任務列起點 TASKS_TOP=394`、寬度改 lw，超過 9 筆溢位列 y=394+8×32=650。
+  - 測試更新為 **97 項 Python 全部通過**（含新精簡列尺寸/縮放、列高表、右欄議程字級與換行、真實長行程不截斷、標題/徽章位置、21:00 切換只影響左上天氣與右欄、必有物品框位置等）。
+  - 預覽：`dist/v24_final_monday.png`（M=40、DayPilot 週一 7 項、5 筆任務）、`dist/v24_final_friday_m20.png`（M=20、週五 4 項）。

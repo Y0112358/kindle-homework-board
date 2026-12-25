@@ -8,6 +8,10 @@
  *   { ok: true, data: ... } 或 { ok: false, error: '...' }
  *
  * 指令碼屬性（專案設定 → 指令碼屬性）：
+ *   DayPilot 同步（選配，見 DayPilotSync.gs）：
+ *   DAY_PILOT_SA_KEY  Firebase 服務帳戶金鑰 JSON（唯讀 Firestore）
+ *   DAY_PILOT_UID     DayPilot 帳號的 Firebase UID
+ *   DAY_PILOT_EMAIL   選配，DAY_PILOT_UID 未設時查 UID 用
  *   APP_PIN           必填，4～6 位數 PIN（前端登入用）
  *   CSV_TOKEN         必填，隨機字串；GitHub Actions 與 Kindle 透過 Web App 端點讀寫資料：
  *                       <WEB_APP_URL>?action=csv&sheet=tasks&key=<CSV_TOKEN>
@@ -463,6 +467,87 @@ function updateScheduleWeek(pin, rows) {
         sheet.getRange(targetRow, col.periods + 1).setNumberFormat('@').setValue(clean[day].periods);
         sheet.getRange(targetRow, col.items + 1).setNumberFormat('@').setValue(clean[day].items);
         out.push({ weekday: day, periods: clean[day].periods, items: clean[day].items });
+      }
+      return out;
+    });
+
+    return ok_(saved);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 一次更新整週（weekday 1~7）的「必帶物品」（items）欄，不改動 DayPilot 同步的 periods（行程）。
+ * rows = [{ weekday, items }, ...]；缺少的 weekday 列且 items 非空時自動新增。
+ */
+function updateScheduleItemsWeek(pin, rows) {
+  try {
+    assertPin_(pin);
+    if (!Array.isArray(rows) || !rows.length) throw new Error('參數錯誤');
+
+    var clean = {};
+    for (var i = 0; i < rows.length; i++) {
+      var item = rows[i] || {};
+      var wd = Number(item.weekday);
+      if (!(wd >= 1 && wd <= 7) || Math.floor(wd) !== wd) {
+        throw new Error('weekday 必須是 1～7 的整數');
+      }
+      var it = codePlainText_(
+        String(item.items === null || item.items === undefined ? '' : item.items)
+          .replace(/\s+/g, ' ').trim()
+      );
+      if (it.length > 300) throw new Error('第 ' + wd + ' 天的攜帶物品過長（最多 300 字）');
+      clean[wd] = it;
+    }
+
+    var saved = withScriptLock_(function () {
+      var sheet = getScheduleSheet_();
+      var lastRow = sheet.getLastRow();
+      var lastCol = Math.max(sheet.getLastColumn(), 3);
+      var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+      var col = codeHeaderMap_(header);
+      if (col.weekday === undefined || col.items === undefined) {
+        throw new Error('Schedule 標題列格式錯誤，請重新執行 setupSheets()');
+      }
+
+      var rowByWd = {};
+      var existingItems = {};
+      if (lastRow >= 2) {
+        var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+        for (var r = 0; r < values.length; r++) {
+          var w = Number(values[r][col.weekday]);
+          if (w >= 1 && w <= 7 && rowByWd[w] === undefined) {
+            rowByWd[w] = r + 2;
+            existingItems[w] = String(values[r][col.items] === null || values[r][col.items] === undefined ? '' : values[r][col.items]).trim();
+          }
+        }
+      }
+
+      var nextRow = Math.max(lastRow + 1, 2);
+      var out = [];
+      for (var day = 1; day <= 7; day++) {
+        if (!Object.prototype.hasOwnProperty.call(clean, String(day))) continue;
+        var items = clean[day];
+        var targetRow = rowByWd[day];
+        if (targetRow === undefined) {
+          if (!items) {
+            out.push({ weekday: day, items: '' });
+            continue;
+          }
+          targetRow = nextRow++;
+          sheet.getRange(targetRow, col.weekday + 1).setNumberFormat('0').setValue(day);
+          if (col.periods !== undefined) {
+            sheet.getRange(targetRow, col.periods + 1).setNumberFormat('@').setValue('');
+          }
+          rowByWd[day] = targetRow;
+          existingItems[day] = '';
+        }
+        if (existingItems[day] !== items) {
+          sheet.getRange(targetRow, col.items + 1).setNumberFormat('@').setValue(items);
+          existingItems[day] = items;
+        }
+        out.push({ weekday: day, items: items });
       }
       return out;
     });

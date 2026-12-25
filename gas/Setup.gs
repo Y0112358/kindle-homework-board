@@ -6,12 +6,16 @@
  *   ② 安裝每日 00:05 重置排程 → installDailyTrigger()
  *   ▶ 立即執行每日重置        → resetDailyTasks()
  *   ✕ 移除每日重置排程        → removeDailyTrigger()
+ *   ⟳ 立即同步 DayPilot 行程  → syncDayPilotNow()（DayPilotSync.gs）
+ *   ③ 安裝 DayPilot 每 15 分鐘同步 → installDayPilotSyncTrigger()（DayPilotSync.gs）
+ *   ✕ 移除 DayPilot 自動同步   → removeDayPilotSyncTrigger()（DayPilotSync.gs）
  *
  * setupSheets() 可重複執行（idempotent）：只校正標題列、格式、驗證與條件式格式，
  * 不會清除既有的資料列。
  *
  * 指令碼屬性（專案設定 → 指令碼屬性）可選設定：
  *   ARCHIVE_AFTER_DAYS = 14   已完成的歷史任務超過 N 天後自動刪除（設為 0 或 off 可停用）
+ *   DayPilot 同步需要的 DAY_PILOT_* 屬性見 DayPilotSync.gs 檔頭
  */
 
 var BOARD_TZ_ = 'Asia/Taipei';
@@ -44,15 +48,27 @@ function onOpen() {
     .addSeparator()
     .addItem('▶ 立即執行每日重置', 'resetDailyTasks')
     .addItem('✕ 移除每日重置排程', 'removeDailyTrigger')
+    .addSeparator()
+    .addItem('⟳ 立即同步 DayPilot 行程', 'syncDayPilotNow')
+    .addItem('③ 安裝 DayPilot 每 15 分鐘同步', 'installDayPilotSyncTrigger')
+    .addItem('✕ 移除 DayPilot 自動同步', 'removeDayPilotSyncTrigger')
     .addToUi();
 }
 
 /**
- * 一次完成「初始化工作表 + 安裝每日重置排程」。
+ * 一次完成「初始化工作表 + 安裝每日重置排程 + 安裝 DayPilot 自動同步排程」。
+ * （DayPilot 指令碼屬性尚未設定時，同步觸發器會自動跳過，不會報錯）
  */
 function setupAll() {
-  setupSheets();
-  return installDailyTrigger();
+  var sheets = setupSheets();
+  var daily = installDailyTrigger();
+  var dayPilot = installDayPilotSyncTrigger();
+  return {
+    ok: true,
+    sheets: sheets && sheets.sheets,
+    triggerId: daily && daily.triggerId,
+    dayPilotTriggerId: dayPilot && dayPilot.triggerId
+  };
 }
 
 /**
