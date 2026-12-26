@@ -22,12 +22,13 @@
  *   - 排除 isUnable：週期任務只認「本週」unableLog 的紀錄（跨週殘留的 isUnable
  *     不算——DayPilot 要等下次開啟才會 rollover）；單次任務的 isUnable 是永久的
  *   - Schedule.periods：每個星期幾「有 scheduledTime」的任務，依時間排序，
- *     每行「HH:mm 任務名稱」，已完成項目前加「✓ 」
+ *     每行「HH:mm 任務名稱」，已完成項目前加「✓ 」（行程只進 Schedule，不進 Tasks／待辦事項）
  *   - Schedule.items（必帶物品）：由 DayPilot 任務的 prepareItems 彙整（行程順序：
  *     有時間依時間升冪，無時間接在後面維持原順序；去重保留第一次），以「、」串接；
  *     再依 Open-Meteo 當日 precipitation_probability_max >= 40 於末尾加「雨傘」
  *     （天氣抓取失敗或無預報值則不加，不影響同步）。items 只由同步寫入，保留 periods。
- *   - Tasks：本週七天的任務（date = 本週該星期幾的日期），id = 'dp_' + 任務 id。
+ *   - Tasks：本週七天「沒有 scheduledTime」的任務（date = 本週該星期幾的日期），id = 'dp_' + 任務 id；
+ *     有 scheduledTime 的行程不加入 Tasks（待辦事項），只顯示在 Schedule.periods。
  *     只更新／清除 dp_ 列，手動新增的列不動。
  *     分類由 subTag 對應：國語文→國語、英文／第二外語→英語、數學、自然、社會；
  *     routine 向度→例行；其餘→其他。note 放提醒時間（HH:mm）。
@@ -417,7 +418,9 @@ function dpShort_(text) {
 
 /**
  * 將 DayPilot 存檔轉成看板要的內容：
- *   { today, weekday, weekDates, schedule: {1..7: 文字}, tasks: [{id,date,category,task,note,done}] }
+ *   { today, weekday, weekDates, schedule: {1..7: 文字}, items: {1..7: 文字},
+ *     tasks: [{id,date,category,task,note,done}] }
+ * tasks 只含沒有 scheduledTime 的任務；有 scheduledTime 的行程只出現在 schedule（與 items）。
  */
 function dpBuildDesired_(save, now, rainProbabilities) {
   var week = dpWeekInfo_(now);
@@ -475,6 +478,9 @@ function dpBuildDesired_(save, now, rainProbabilities) {
       var time = dpTimeHm_(m.scheduledTime);
       if (time) lines.push({ time: time, text: (done ? DP_DONE_PREFIX_ : '') + time + ' ' + name, order: i });
       itemEntries.push({ time: time, order: i, items: dpNormalizePrepareItems_(m.prepareItems) });
+
+      // 有 scheduledTime 的任務屬於「行程」，只寫 Schedule.periods／items，不加入 Tasks（待辦事項）
+      if (time) continue;
 
       var taskId = DP_TASK_ID_PREFIX_ + srcId;
       if (seen[taskId]) continue;

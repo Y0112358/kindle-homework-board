@@ -45,6 +45,8 @@ TZ_TW="CST-8"
 
 FORCE_REFRESH_EVERY=4   # 連續幾次內容未變仍強制全刷一次（除殘影）
 STARTUP_DRAW_DELAY=4    # 啟動後稍等 KUAL 關閉並重繪書庫畫面，再用 eips 顯示快取看板
+POST_DRAW_REDRAW_DELAY=20  # 顯示看板後等 20 秒再重新 eips -g 一次，覆蓋 Kindle 狀態列更新黑條
+DRAWN_THIS_CYCLE=0      # 本輪是否顯示過看板（下載更新或啟動快取）
 WIFI_WAIT_SEC=60        # 等待 Wi-Fi 取得 IP 的上限秒數（關閉後重新啟用無線約需 20～40 秒）
 WIFI_POLL_SEC=2         # 輪詢間隔秒數
 CURL_MAX_TIME=20        # curl --max-time 秒數
@@ -276,11 +278,34 @@ draw_board_image() {
     rc=$?
     if [ "$rc" -eq 0 ]; then
         sleep 1
+        DRAWN_THIS_CYCLE=1
         log "eips -g 顯示成功（$tag）：$img"
     else
         log "eips -g 顯示失敗（rc=$rc，$tag，EIPS_BIN=${EIPS_BIN:-未找到}）：${out:-無輸出}"
     fi
     return "$rc"
+}
+
+# 顯示看板後，Wi-Fi 開關會讓 Kindle framework 更新狀態列（畫面最左側黑條）。
+# 等狀態變化穩定（20 秒）後再用 eips -g 重新顯示目前看板一次，把黑條覆蓋掉。
+redraw_board_after_status_settle() {
+    local out rc
+    if [ "${DRAWN_THIS_CYCLE:-0}" != "1" ]; then
+        return 0
+    fi
+    DRAWN_THIS_CYCLE=0
+    if [ -z "$EIPS_BIN" ] || [ ! -f "$IMG_CUR" ]; then
+        return 0
+    fi
+    log "等待 ${POST_DRAW_REDRAW_DELAY} 秒後重新顯示看板（覆蓋狀態列黑條）"
+    sleep "$POST_DRAW_REDRAW_DELAY"
+    out=$(eips_cmd -g "$IMG_CUR" 2>&1)
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        log "延遲重繪成功（$IMG_CUR）"
+    else
+        log "延遲重繪失敗（rc=$rc）：${out:-無輸出}"
+    fi
 }
 
 # ===== 下載、驗證、刷新 ===============================================
@@ -507,6 +532,8 @@ main() {
             log "Wi-Fi 連線逾時（等待 ${WIFI_WAIT_SEC} 秒），保留現有畫面；wlan0: ${wlan_info:-無輸出}"
         fi
         wifi_off
+        # Wi-Fi 狀態變化後等 20 秒再重繪看板，覆蓋 Kindle 狀態列更新造成的左側黑條
+        redraw_board_after_status_settle
 
         # 更新途中若插上 USB／充電線，就不進入休眠，回到迴圈開頭待命
         if is_charging; then

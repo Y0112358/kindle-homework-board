@@ -764,3 +764,19 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 **線上驗證**
 - `action=daypilot_sync` 回傳 `itemsUpdated`（第一次 5）；Schedule CSV 顯示上述 items；dispatch workflow 後線上 `board.png` 的左下必帶物品框顯示「必帶物品提醒 雨傘」（`dist/live_check/board_online_v246c_preview.png`）。
 - 注意：GAS trigger 在 10:26、11:41 執行時天氣抓取疑似瞬時失敗，items 的雨傘曾被清空；手動 sync 後恢復。為此部署 v18：`dpFetchRainProbabilities_` 失敗自動重試一次（Utilities.sleep 400ms）；兩次都失敗時把時間與錯誤寫入指令碼屬性 `DAY_PILOT_LAST_WEATHER_WARN`（`action=daypilot_status` 新增 `last_weather_warn` 欄位），成功後清除；仍維持「失敗不加雨傘、只 warning、不影響同步」。`daypilot_sync` 端點仍是即時恢復手段。
+
+### 8.16 v2.4.8 行程不再加入待辦事項；Kindle 顯示後延遲 20 秒重繪清除狀態列黑條（2026-12-26 中午）
+
+使用者回報：
+1. 待辦事項仍有很多項目，但已在 DayPilot 處理到只剩兩項測試，懷疑同步又把「行程」加進「待辦事項」；要求行程項目不要再加入待辦事項。
+2. Kindle 顯示圖片後，網路狀態變動會讓 framework 重繪部分螢幕，在畫面最左側留下狀態列黑條；提議顯示後隔 20 秒重新顯示一次圖片來去掉黑條。
+
+**DayPilot 同步（`gas/DayPilotSync.gs`，GAS 版本 19）**
+- `dpBuildDesired_` 在收集 `lines` 與 `itemEntries` 後，對有 `scheduledTime`（`dpTimeHm_` 非空）的任務直接 `continue`：只寫入 `Schedule.periods`／`Schedule.items`，**不再 push 到 `desired.tasks`（Tasks 待辦事項）**。`Tasks` 只同步沒有 `scheduledTime` 的任務；已完成／排除規則不變。
+- 線上同步驗證：`action=daypilot_sync` 回傳 `{"tasks":0,"cleared":32,...}` — 舊的 32 筆計時行程 `dp_` 列全部由 Tasks 清除，只剩 4 筆手動列（皆為舊的已完成列）；目前雲端存檔中沒有未計時的任務（若使用者建立的兩項測試任務有設定時間，會歸類為行程而非待辦）。
+- Node 測試更新：`testBuildDesired` 期望 Tasks 只剩 6 筆未計時任務、計時行程不得出現在 Tasks；`testApplyDesired` 驗證舊計時 dp 列被清空（`cleared=2`、`inserted=6`）；`testEntryFetchesAndWrites` `res.tasks=6`；11 項全部 PASS。
+
+**Kindle 端（`kindle/update.sh`，同步到 `kindle_deploy` 與 `D:\dashboard\update.sh`，備份 `.bak_v4`）**
+- 新增 `POST_DRAW_REDRAW_DELAY=20`、`DRAWN_THIS_CYCLE` 狀態；`draw_board_image` 成功時設 `DRAWN_THIS_CYCLE=1`。
+- 新增 `redraw_board_after_status_settle()`：主迴圈 `wifi_off` 之後若本輪顯示過看板，等待 20 秒讓 Wi-Fi 狀態變化穩定，再執行 `eips -g "$IMG_CUR"` 重新顯示目前看板一次，覆蓋 Kindle 狀態列更新造成的左側黑條；記錄「等待 20 秒後重新顯示看板」與「延遲重繪成功／失敗」log。若本輪未顯示看板則不重繪。
+- `sh -n` 語法檢查 OK。**需在 KUAL 重新按 Start Homework Board 讓舊迴圈換載新腳本**。

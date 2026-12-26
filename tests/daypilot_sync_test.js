@@ -345,43 +345,40 @@ function testBuildDesired() {
   const byId = {};
   for (const t of desired.tasks) byId[t.id] = t;
   const ids = Object.keys(byId).sort();
+  // Tasks（待辦事項）只收沒有 scheduledTime 的任務；有時間的行程只在 Schedule.periods／items
   assert.deepStrictEqual(ids, [
-    'dp_g_class_d4', 'dp_g_dinner_d4', 'dp_g_done_d3', 'dp_g_piano_d1',
-    'dp_g_read_d3', 'dp_g_room_d4', 'dp_g_run_d5', 'dp_g_stale_done',
-    'dp_g_unable_stale', 'dp_p_555_d2', 'dp_s_this_done', 'dp_s_undone'
+    'dp_g_room_d4', 'dp_g_stale_done', 'dp_g_unable_stale',
+    'dp_p_555_d2', 'dp_s_this_done', 'dp_s_undone'
   ]);
 
   // 排除的：預設任務、已完成專案、未到開始日、週數耗盡、本週 unable、上週以前完成的單次
   for (const bad of ['m1', 'p_done_d2', 'p_full_d2', 'g_future_d2', 'g_expired_d4', 'g_unable_now', 's_old_done']) {
     assert.ok(!byId['dp_' + bad], '不應出現：' + bad);
   }
+  // 有 scheduledTime 的行程不得加入 Tasks
+  for (const timed of ['g_piano_d1', 'g_done_d3', 'g_read_d3', 'g_class_d4', 'g_dinner_d4', 'g_run_d5']) {
+    assert.ok(!byId['dp_' + timed], '行程不應出現在 Tasks：' + timed);
+  }
 
-  // 分類對應
-  assert.strictEqual(byId['dp_g_piano_d1'].category, '其他'); // 音樂
+  // 分類對應（只驗證仍在 Tasks 的未計時任務；其他分類由 testHelpers 涵蓋）
   assert.strictEqual(byId['dp_p_555_d2'].category, '國語'); // 國語文
   assert.strictEqual(byId['dp_s_undone'].category, '國語'); // 國語文
   assert.strictEqual(byId['dp_g_stale_done'].category, '社會');
   assert.strictEqual(byId['dp_g_unable_stale'].category, '自然');
   assert.strictEqual(byId['dp_s_this_done'].category, '英語'); // 英文
   assert.strictEqual(byId['dp_g_room_d4'].category, '例行'); // routine 向度
-  assert.strictEqual(byId['dp_g_dinner_d4'].category, '其他'); // 其他學科
-  assert.strictEqual(byId['dp_g_run_d5'].category, '其他'); // 日常運動
 
   // 日期＝本週該星期幾
-  assert.strictEqual(byId['dp_g_piano_d1'].date, '2026-12-21');
+  assert.strictEqual(byId['dp_s_this_done'].date, '2026-12-21');
   assert.strictEqual(byId['dp_p_555_d2'].date, '2026-12-22');
-  assert.strictEqual(byId['dp_g_run_d5'].date, '2026-12-25');
+  assert.strictEqual(byId['dp_g_room_d4'].date, '2026-12-24');
 
-  // note＝提醒時間
-  assert.strictEqual(byId['dp_g_piano_d1'].note, '19:00');
-  assert.strictEqual(byId['dp_g_done_d3'].note, '07:30');
-  assert.strictEqual(byId['dp_g_run_d5'].note, '19:00'); // UTC 11:00 → 台北 19:00
-  assert.strictEqual(byId['dp_s_undone'].note, '');
+  // 進 Tasks 的都是未計時任務 → note 皆為空字串
+  for (const t of desired.tasks) assert.strictEqual(t.note, '', t.id);
 
   // 完成判定
   assert.strictEqual(byId['dp_s_this_done'].done, true); // 本週單次完成
   assert.strictEqual(byId['dp_s_undone'].done, false);
-  assert.strictEqual(byId['dp_g_done_d3'].done, true); // completedLog 本週有
   assert.strictEqual(byId['dp_g_stale_done'].done, false); // 上週的 isCompleted 不可信
   assert.strictEqual(byId['dp_g_unable_stale'].done, false); // 上週殘留的 unable 不算
 
@@ -447,7 +444,7 @@ function makeWorkbook() {
   const tasksSheet = new FakeSheet('Tasks', [
     ['id', 'date', 'category', 'task', 'note', 'done'],
     ['manual-1', '2026-12-25', '國語', '手寫任務', '', false],
-    ['dp_g_piano_d1', '2026-12-14', '數學', '舊名稱', '', false], // 既有 dp 列 → 更新
+    ['dp_g_piano_d1', '2026-12-14', '數學', '舊名稱', '', false], // 有 scheduledTime 的舊 dp 列 → 清空（行程不進 Tasks）
     ['dp_old_removed', '2026-12-14', '其他', '已刪除的任務', '', false], // 已不在清單 → 清空
     ['', '', '', '', '', false], // 空白列（核取方塊 FALSE）
     ['manual-2', '2026-12-24', '例行', '另一個手寫任務', '備註', true]
@@ -477,21 +474,21 @@ function testApplyDesired() {
   assert.deepStrictEqual(ts.rows[1], ['manual-1', '2026-12-25', '國語', '手寫任務', '', false]);
   assert.deepStrictEqual(ts.rows[5], ['manual-2', '2026-12-24', '例行', '另一個手寫任務', '備註', true]);
 
-  // 既有 dp 列原地更新
-  assert.strictEqual(ts.rows[2][0], 'dp_g_piano_d1');
-  assert.strictEqual(ts.rows[2][1], '2026-12-21');
-  assert.strictEqual(ts.rows[2][3], '練鋼琴');
-  assert.strictEqual(ts.rows[2][4], '19:00');
-  assert.strictEqual(ts.rows[2][5], false);
-  assert.strictEqual(stats.updated, 1);
+  // 原本 Tasks 裡的計時 dp 列（練鋼琴）不再屬於待辦事項 → 清空
+  assert.strictEqual(ts.rows[2][0] !== 'dp_g_piano_d1', true);
+  assert.strictEqual(stats.updated, 0);
 
   // 已不在清單的 dp 列被清空（列位可被新任務重用，但舊內容不能留著）
-  assert.strictEqual(stats.cleared, 1);
+  assert.strictEqual(stats.cleared, 2); // dp_g_piano_d1（行程）＋ dp_old_removed
   const allIds = ts.rows.map((r) => String(r[0] || ''));
   assert.ok(!allIds.includes('dp_old_removed'));
+  assert.ok(!allIds.includes('dp_g_piano_d1'));
+  assert.ok(!allIds.includes('dp_g_done_d3'));
   assert.ok(!ts.rows.some((r) => r.includes('已刪除的任務')));
+  assert.ok(!ts.rows.some((r) => r.includes('練鋼琴'))); // 行程名稱不進 Tasks
+  assert.ok(!ts.rows.some((r) => r.includes('晚課') || r.includes('晚飯') || r.includes('慢跑')));
 
-  // 全部 12 筆都在表上（id → row）
+  // 全部 6 筆未計時任務都在表上（id → row）
   const rowById = {};
   for (let i = 1; i < ts.rows.length; i++) {
     const id = String(ts.rows[i][0] || '');
@@ -506,10 +503,10 @@ function testApplyDesired() {
     assert.strictEqual(row[4], t.note);
     assert.strictEqual(row[5], t.done);
   }
-  assert.strictEqual(rowById['dp_g_piano_d1'][1], '2026-12-21');
-  assert.strictEqual(rowById['dp_g_done_d3'][5], true);
+  assert.strictEqual(rowById['dp_s_this_done'][5], true);
   assert.strictEqual(rowById['dp_g_stale_done'][5], false);
-  assert.strictEqual(stats.inserted, desired.tasks.length - 1); // 1 筆是更新
+  assert.strictEqual(rowById['dp_p_555_d2'][1], '2026-12-22');
+  assert.strictEqual(stats.inserted, desired.tasks.length); // 6 筆皆新插入空列
 
   // 新列有補核取方塊
   assert.ok(ts.checkboxCalls.length >= stats.inserted);
@@ -616,7 +613,7 @@ function testEntryFetchesAndWrites() {
   const res = ctx.syncDayPilotNow();
   assert.strictEqual(res.ok, true, JSON.stringify(res));
   assert.strictEqual(ctx.__fake.props.DAY_PILOT_UID, 'uid-from-email');
-  assert.strictEqual(res.tasks, 12);
+  assert.strictEqual(res.tasks, 6); // 只同步未計時任務；有 scheduledTime 的行程不進 Tasks
   assert.ok(ctx.__fake.fetchCalls.some((c) => /users\/uid-from-email\/save\/main$/.test(c.url)));
   assert.strictEqual(ctx.__fake.props.DAY_PILOT_LAST_ERROR, '');
   assert.ok(ctx.__fake.props.DAY_PILOT_LAST_SYNC_AT);

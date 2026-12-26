@@ -175,7 +175,7 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
 | :--- | :--- | :--- |
 | 每週行程（`Schedule.periods`，顯示在看板右欄「今日行程」下方） | 每個星期幾**有提醒時間 `scheduledTime`** 的任務 | 依時間排序，每行 `HH:mm 任務名稱`；已完成項目前加 `✓ `（看板與網頁以灰階顯示） |
 | 必帶物品（`Schedule.items`，顯示在看板左欄最下方「必帶物品提醒」框） | 每天有上板任務的 `prepareItems` 字串陣列 | 依行程順序（有時間按時間升冪、無時間接在後維持原順序）收集、去重保留第一次、以「、」串接；該星期幾下一次出現日（今天含在內）Open-Meteo `precipitation_probability_max >= 40` 時在末尾加「雨傘」（已含不重複）；只寫 `items` 欄，保留 `periods` 與其他欄位 |
-| 待辦事項（`Tasks`，顯示在看板左欄「待辦事項」下方） | 本週七天的任務 | `id = dp_<DayPilot 任務 id>`、`date = 本週該星期幾`、`note = HH:mm`、`done` 依 DayPilot 完成紀錄；只更新／清除 `dp_` 列，手動新增的列不動 |
+| 待辦事項（`Tasks`，顯示在看板左欄「待辦事項」下方） | 本週七天**沒有 `scheduledTime`** 的任務（有 `scheduledTime` 的行程只進 `Schedule.periods`／`items`，不再加入 Tasks） | `id = dp_<DayPilot 任務 id>`、`date = 本週該星期幾`、`note = ''`（未計時）、`done` 依 DayPilot 完成紀錄；只更新／清除 `dp_` 列，手動新增的列不動 |
 
 - 不上板：系統預設任務（`fromPresetId` 有值）、宣佈「無法完成」的任務、上週以前已完成的單次任務、
   已完成專案的殘留、週數耗盡的週期任務、還沒到開始日（`startDate`）的任務。
@@ -390,6 +390,7 @@ REPORT_URL="<WEB_APP_URL>?action=report&key=<CSV_TOKEN>"
    - `curl -sSL --max-time 20 --cacert ... -D headers -o /tmp/board_new.png "$BOARD_URL"`，以回應的 `Date:` 標頭校準時鐘。
    - 驗證檔案 > 5000 bytes 且前 8 bytes 為 PNG 檔頭 → 比對 md5；有變更或每 4 次成功連線才 `eips -c` + `eips -g` 全刷。
    - 以 `gasgauge-info -s` 讀取目前電量，呼叫 `REPORT_URL&bat=XX` 回報 GAS（伺服器時間即看板顯示的 Sync 時間）。
+   - 關閉 Wi-Fi 後，若本輪有顯示看板（下載更新或啟動顯示快取），會**等待 20 秒再 `eips -g` 重新顯示目前看板一次**，覆蓋 Wi-Fi 狀態變化後 Kindle framework 更新狀態列在畫面最左側留下的黑條。
    - 關閉 Wi-Fi，依台灣時間休眠（**每 30 分鐘一次，23:00–05:00 不更新**；喚醒時間對齊 :10 與 :40）：
      | 時段 | 睡眠方式 |
      | :--- | :--- |
