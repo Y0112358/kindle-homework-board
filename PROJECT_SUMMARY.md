@@ -704,3 +704,28 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 測試更新／新增：`test_right_title_and_badge_x_follow_title_width`（34px、badge x 582、SVG 字串）、`test_schedule_fonts_enlarged_one_level`（右標題 34、左標題 30）、`test_overdue_and_done_rows_formatting`（左欄不再有 已完成 1/3、右欄無行程顯示 0/0）、新增 `test_schedule_progress_after_title_and_tasks_progress_removed`（2/4 → 填色 80、SVG 文字/座標/填色條、空行程 0/0）；**101 項 Python 全部通過**。
 - 預覽：`dist/agenda_versions/final2_mon_preview.png`（週一 7/7 全滿）、`final2_sat_preview.png`（週六 0/5 空條）、`final2_mixed_preview.png`（混合 4/7 半滿，確認進度條填色與灰/黑勾選對應）。
 - 更新 README 版面說明，commit／push 並重新 dispatch workflow 更新線上 `board.png`（GAS 無變更）。
+
+### 8.14 v2.4.5 待辦頁移除當日行程卡片、必帶物品框移到左欄底部、Kindle 更新改每 30 分鐘且夜間不更新（2026-12-26 早上）
+
+使用者要求：
+1. 先前把「今日行程」加到「待辦事項」頁顯示，現在不需要了；
+2. 「攜帶物品」清單（必帶物品框）改到左欄「待辦事項」最底下；
+3. Kindle 更新頻率由每小時一次改為每半小時一次，晚上 23:00 之後到隔天 05:00 不更新。
+
+**控制網頁（`gas/Index.html`，GAS 版本 12）**
+- 移除「待辦事項」分頁上方的 `#day-plan` 當日行程卡片：刪除 HTML 區塊、`els.dayPlan`、`renderDayPlan()`、`selectedPlanDate()` 及所有呼叫（`loadBoardData`、`setQuick`、日期 change、儲存必帶物品、`switchTab`）；保留 `weekdayNumberFromYMD`／`scheduleByWeekday`／`splitPlanLines`／`fillAgendaList` 給「每週行程」唯讀清單使用。
+- 刪除只用於卡片的 CSS（`.day-plan`、`.day-plan-head/title/date/items` 等），保留 `.day-plan-list`、`.day-plan-empty` 與 `li.done` 灰階樣式給週行程頁。`node --check` 語法 OK；`clasp push` → 版本 12 → 更新 deployment。
+
+**看板版面（`renderer/render_board.py`、`renderer/templates/board.svg.j2`）**
+- **必帶物品框移到左欄最底下**：在 `_build_schedule_context` 的 `items_box` 改 `box_x=self.lx`、`box_w=self.lw`（M40：x64、寬328；M20：x44、寬336），y 維持 615–692、高 77；文字換行寬度改 `lw - 38`。右欄下方（原 x=rx、y615–692）留白。
+- **待辦列可容納高度縮小**：`TASKS_BOTTOM = ITEMS_BOX_TOP - 10 = 605`（原 700），可用高度 394–605 = 211px，確保與左欄物品框（y615）留 10px。
+- **列高表改為配合 211px**：1–3 筆 56px、4 筆 52、5 筆 42、6 筆 35、7 筆 30、8 筆 26（全部顯示）；>8 筆列高 26 顯示前 7 筆＋第 8 列溢位提示（`VISIBLE_ROWS_MANY=7`；原 >9 筆顯示 8 筆）。`build_metrics` 同步修正極小列高：`task_x = max(round(80*scale), cap_x+cap_w+4)` 避免任務文字與最小寬度 34px 科目膠囊重疊；`sep_y` 依列高調整（<28 → row_h-2、28–31 → row_h-4、32–47 → row_h-6、≥48 → row_h-8），避免 26px 列的分隔虛線壓到膠囊。
+- 預覽：`dist/agenda_versions/v245_sat_preview.png`（9 筆待辦 → 7 筆＋`...尚有 2 項未顯示`、左欄底部虛線必帶框）、`v245_fixture_preview.png`（11 筆 → 7＋4、左欄底部黑底必帶框）、`v245_mon_preview.png`（8 筆全顯示、灰階完成）。視覺確認列高 26px 仍可讀、任務列不重疊物品框。
+- 測試更新：列高表、7+溢位、TASKS_BOTTOM、物品框 x/w、長字寬度改 lw-38、21:00 切換改比對左欄待辦區域不變而物品框/右欄變、空白畫面裁切範圍；**101 項 Python 全部通過**。
+
+**更新頻率（`.github/workflows/kindle-board.yml`、`kindle/update.sh`、裝置 `D:\dashboard\update.sh`）**
+- GitHub Actions cron 改為 `0,30 21-23 * * *` 與 `0,30 0-14 * * *`：台灣時間 **05:00、05:30、…、22:30 每 30 分鐘**產圖，UTC 15:00–20:59 無排程 → 台灣 **23:00–04:59 不產圖**（原為 06:00 及 15:45–21:45 每小時）。
+- `kindle/update.sh` 的 `compute_sleep_seconds()` 重寫：**05:00–22:59** 每 30 分鐘一次且喚醒時間對齊 **:10／:40**（下一個 :10 或 :40，22:40 之後直接睡到隔日 05:10）；**23:00–04:59** 不更新、睡到隔日 **05:10**（讓 05:00 的雲端產圖先完成，也避開 raw 5 分鐘快取）；最短睡眠 60s。以 14 個時間點（04:59、05:00、05:10、05:40、21:30、22:39、22:40、22:59、23:00、00:00 等）離線驗證秒數正確，`sh -n` 語法 OK。
+- 已把新的 `compute_sleep_seconds()` 套用到本機部署副本 `kindle_jailbreak_work/kindle_deploy/update.sh` 與 Kindle 掛載磁碟 `D:\dashboard\update.sh`（保留原 BOARD_URL／REPORT_URL；備份 `update.sh.bak_v3`）。**Kindle 上的舊迴圈程序仍在記憶體中，需在 KUAL 重新按 Start Homework Board 才會載入新腳本**。
+- 網頁「立即更新看板」按鈕 tooltip 同步改為「每 30 分鐘自動更新，05:00–22:30；23:00–05:00 不更新」。
+- README 更新流程圖、網頁介面、cron 說明、版面規格（列高表／物品框位置）與 Kindle 休眠時段表。

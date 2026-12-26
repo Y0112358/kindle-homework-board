@@ -359,7 +359,7 @@ process_download() {
 # ===== 睡眠時間計算 ===================================================
 
 compute_sleep_seconds() {
-    local hm hour minute now_sec target mode
+    local hm hour minute now_sec target next_hour next_min mode
     hm=$(TZ="$TZ_TW" date '+%H %M' 2>/dev/null)
     set -- $hm
     hour="${1:-0}"
@@ -371,29 +371,38 @@ compute_sleep_seconds() {
     case "$minute" in ''|*[!0-9]*) minute=0 ;; esac
     now_sec=$((hour * 3600 + minute * 60))
 
-    if [ "$hour" -ge 15 ] && [ "$hour" -lt 22 ]; then
-        # 活躍時段 15:00–21:59：每小時更新
-        mode="active"
-        SLEEP_SEC=3600
-    elif [ "$hour" -ge 6 ] && [ "$hour" -lt 8 ]; then
-        # 早晨 06:00–07:59：睡到今日 15:55
-        mode="morning"
-        target=$((15 * 3600 + 55 * 60))
-        SLEEP_SEC=$((target - now_sec))
-    elif [ "$hour" -ge 22 ] || [ "$hour" -lt 6 ]; then
-        # 夜間 22:00–隔日 05:59：睡到下一個 06:15
+    # 更新時段 05:00–22:59：每 30 分鐘一次，喚醒時間對齊 :10 與 :40
+    # 夜間 23:00–隔日 04:59：不更新，睡到隔日 05:10（讓 05:00 的雲端產圖先完成）
+    if [ "$hour" -ge 5 ] && [ "$hour" -lt 23 ]; then
+        if [ "$minute" -lt 10 ]; then
+            next_hour=$hour
+            next_min=10
+        elif [ "$minute" -lt 40 ]; then
+            next_hour=$hour
+            next_min=40
+        else
+            next_hour=$((hour + 1))
+            next_min=10
+        fi
+        if [ "$next_hour" -ge 23 ]; then
+            # 22:40 之後到下一個 05:10 不更新
+            mode="night"
+            target=$((5 * 3600 + 10 * 60))
+            SLEEP_SEC=$((86400 - now_sec + target))
+        else
+            mode="active"
+            target=$((next_hour * 3600 + next_min * 60))
+            SLEEP_SEC=$((target - now_sec))
+        fi
+    else
+        # 23:00–04:59：不更新，睡到 05:10
         mode="night"
-        target=$((6 * 3600 + 15 * 60))
-        if [ "$hour" -ge 22 ]; then
+        target=$((5 * 3600 + 10 * 60))
+        if [ "$hour" -ge 23 ]; then
             SLEEP_SEC=$((86400 - now_sec + target))
         else
             SLEEP_SEC=$((target - now_sec))
         fi
-    else
-        # 08:00–14:59（規格未定義的緩衝時段，例如剛開機）：睡到今日 15:55
-        mode="idle"
-        target=$((15 * 3600 + 55 * 60))
-        SLEEP_SEC=$((target - now_sec))
     fi
 
     if [ "$SLEEP_SEC" -lt 60 ]; then

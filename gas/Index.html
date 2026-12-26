@@ -269,12 +269,7 @@
     body.batch-mode .sync-bar { display: none; }
     body.batch-mode main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
 
-    /* ---------- Daily plan card (待辦頁上方顯示當天行程) ---------- */
-    .day-plan { padding: 12px 14px; }
-    .day-plan.hidden { display: none; }
-    .day-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .day-plan-title { font-size: 14px; font-weight: 800; color: var(--primary); }
-    .day-plan-date { font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+    /* ---------- Weekly schedule read-only agenda list ---------- */
     .day-plan-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
     .day-plan-list li {
       display: flex; align-items: flex-start;
@@ -284,12 +279,6 @@
     .day-plan-list li .agenda-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
     .day-plan-list li.done { color: #777777; }
     .day-plan-empty { margin-top: 6px; font-size: 13.5px; color: var(--muted); }
-    .day-plan-items {
-      margin-top: 8px; padding: 7px 10px; border-radius: 10px;
-      border: 1.5px solid #cbd5e1; background: #f8fafc;
-      font-size: 13.5px; font-weight: 700; line-height: 1.5; overflow-wrap: anywhere;
-    }
-    .day-plan-items-label { margin-right: 8px; font-size: 12px; font-weight: 800; color: var(--muted); }
 
     /* ---------- Weekly schedule (週一～週日、無節次、每天多行) ---------- */
     .week-card { padding: 12px 14px 14px; }
@@ -436,8 +425,6 @@
           <button type="submit" id="add-submit" class="btn btn-primary btn-block">＋ 新增任務</button>
         </form>
 
-        <div id="day-plan" class="card day-plan" aria-live="polite"></div>
-
         <div class="list-toolbar">
           <span class="list-heading">待辦清單</span>
           <button type="button" id="batch-toggle" class="btn btn-ghost btn-sm" aria-pressed="false">☑ 批次選取</button>
@@ -517,7 +504,6 @@
         taskDate: $('task-date'), taskCategory: $('task-category'), taskNote: $('task-note'),
         taskText: $('task-text'), addSubmit: $('add-submit'),
         taskList: $('task-list'), syncBtn: $('sync-btn'), syncBtnLabel: $('sync-btn-label'),
-        dayPlan: $('day-plan'),
         batchToggle: $('batch-toggle'), batchBar: $('batch-bar'), batchCount: $('batch-count'),
         batchDone: $('batch-done'), batchUndone: $('batch-undone'),
         batchDelete: $('batch-delete'), batchCancel: $('batch-cancel'),
@@ -706,7 +692,6 @@
           renderHeader();
           renderTasks();
           renderSchedule();
-          renderDayPlan();
           updateBatchUI();
           updateSyncUI();
           if (state.lastSyncAt && Date.now() - state.lastSyncAt < SYNC_COOLDOWN_MS) {
@@ -772,7 +757,6 @@
             els.taskCategory.value = (last && CATEGORIES.indexOf(last) !== -1 && last !== '例行') ? last : '其他';
           }
         }
-        renderDayPlan();
       }
 
       els.pillToday.addEventListener('click', function () { setQuick('today'); });
@@ -781,7 +765,6 @@
       els.taskDate.addEventListener('change', function () {
         state.selectedQuick = 'custom';
         clearPillActive();
-        renderDayPlan();
       });
       els.taskCategory.addEventListener('change', function () {
         if (els.taskCategory.value !== '例行') {
@@ -1301,7 +1284,7 @@
       els.batchUndone.addEventListener('click', function () { runBatch('undone'); });
       els.batchDelete.addEventListener('click', function () { runBatch('delete'); });
 
-      /* ---------------- daily plan (待辦頁上方的當天行程) ---------------- */
+      /* ---------------- schedule helpers（每週行程頁使用） ---------------- */
       function weekdayNumberFromYMD(ymd) {
         var d = parseYMD(ymd);
         if (!d) return 0;
@@ -1316,18 +1299,6 @@
           if (wd >= 1 && wd <= 7) byWd[wd] = s;
         });
         return byWd;
-      }
-
-      function selectedPlanDate() {
-        if (state.selectedQuick === 'today' || state.selectedQuick === 'daily') {
-          return state.today || '';
-        }
-        if (state.selectedQuick === 'tomorrow') {
-          return state.today ? addDays(state.today, 1) : '';
-        }
-        var v = els.taskDate && els.taskDate.value;
-        if (/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return v;
-        return state.today || '';
       }
 
       function splitPlanLines(raw) {
@@ -1367,62 +1338,6 @@
           li.appendChild(textEl);
           ul.appendChild(li);
         });
-      }
-
-      function renderDayPlan() {
-        var box = els.dayPlan;
-        if (!box) return;
-        box.textContent = '';
-        var ymd = selectedPlanDate();
-        if (!ymd) {
-          box.classList.add('hidden');
-          return;
-        }
-        box.classList.remove('hidden');
-        var wd = weekdayNumberFromYMD(ymd);
-        var byWd = scheduleByWeekday();
-        var s = byWd[wd] || { periods: '', items: '' };
-        var lines = splitPlanLines(s.periods);
-        var items = String(s.items || '').replace(/\s+/g, ' ').trim();
-
-        var head = document.createElement('div');
-        head.className = 'day-plan-head';
-        var title = document.createElement('span');
-        title.className = 'day-plan-title';
-        var tomorrow = state.today ? addDays(state.today, 1) : '';
-        var label = ymd === state.today ? '今日行程' : (tomorrow && ymd === tomorrow ? '明日行程' : '當日行程');
-        title.textContent = label + '（' + (WEEKDAY_NAMES[wd] || '') + '）';
-        var dateEl = document.createElement('span');
-        dateEl.className = 'day-plan-date';
-        dateEl.textContent = formatShortDate(ymd);
-        head.appendChild(title);
-        head.appendChild(dateEl);
-        box.appendChild(head);
-
-        if (lines.length) {
-          var ul = document.createElement('ul');
-          ul.className = 'day-plan-list';
-          fillAgendaList(ul, lines);
-          box.appendChild(ul);
-        } else {
-          var empty = document.createElement('div');
-          empty.className = 'day-plan-empty';
-          empty.textContent = '無行程安排';
-          box.appendChild(empty);
-        }
-
-        if (items) {
-          var itemsEl = document.createElement('div');
-          itemsEl.className = 'day-plan-items';
-          var lbl = document.createElement('span');
-          lbl.className = 'day-plan-items-label';
-          lbl.textContent = '必帶物品';
-          var val = document.createElement('span');
-          val.textContent = items;
-          itemsEl.appendChild(lbl);
-          itemsEl.appendChild(val);
-          box.appendChild(itemsEl);
-        }
       }
 
       /* ---------------- weekly schedule view (DayPilot 同步行程唯讀＋必帶物品可編輯) ---------------- */
@@ -1556,7 +1471,6 @@
             toast('整週必帶物品已儲存');
             state.busy.schedule = false;
             renderSchedule();
-            renderDayPlan();
           }).catch(function (err) {
             state.busy.schedule = false;
             saveBtn.disabled = false;
@@ -1587,7 +1501,7 @@
         }
         els.syncBtn.title = state.lastSyncAt
           ? ('上次手動更新：' + formatTimestamp(state.lastSyncAt))
-          : '立即觸發 GitHub Actions 重新產圖（每小時 :45 自動更新）';
+          : '立即觸發 GitHub Actions 重新產圖（每 30 分鐘自動更新，05:00–22:30；23:00–05:00 不更新）';
       }
 
       function startSyncCountdown() {
@@ -1641,7 +1555,6 @@
           els.tabTasks.removeAttribute('aria-current');
         }
         els.topbarTitle.textContent = isTasks ? '待辦事項' : '每週行程';
-        if (isTasks) renderDayPlan();
         window.scrollTo(0, 0);
       }
       els.tabTasks.addEventListener('click', function () { switchTab('tasks'); });

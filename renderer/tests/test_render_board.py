@@ -721,11 +721,12 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertEqual(box["line_ys"], [665])
         self.assertEqual(box["label_y"], 636)
         self.assertEqual(box["empty_y"], 661)
-        # 必帶物品框：高度 96→77（80%），並再往下移動 30% 框高（≈23px，y 592→615）
-        self.assertEqual((box["box_x"], box["box_y"], box["box_w"], box["box_h"]), (434, 615, 560, 77))
+        # 必帶物品框：高度 77（80%）、y 615–692，移到左欄最底下（margin 20：lx=44、lw=336）
+        self.assertEqual((box["box_x"], box["box_y"], box["box_w"], box["box_h"]), (44, 615, 336, 77))
         self.assertEqual(rb.ITEMS_BOX_H, 77)
         self.assertEqual(rb.ITEMS_BOX_SHIFT_DOWN, 23)
         self.assertLessEqual(rb.ITEMS_BOX_TOP + rb.ITEMS_BOX_H, rb.FOOTER_TOP - 20)
+        self.assertLessEqual(rb.TASKS_BOTTOM, rb.ITEMS_BOX_TOP - 10)
 
         empty = self.renderer._build_schedule_context(rb.ScheduleDay(1, "鋼琴課", ""), "今日行程", 1)
         self.assertFalse(empty["items_box"]["has_items"])
@@ -750,7 +751,7 @@ class SchedulePanelTests(unittest.TestCase):
         self.assertEqual(box["line_ys"], [662, 684])
         font = self.renderer._font("bold", box["content_font"])
         for line in box["lines"]:
-            self.assertLessEqual(font.getlength(line), self.renderer.rw - 38 + 0.01)
+            self.assertLessEqual(font.getlength(line), self.renderer.lw - 38 + 0.01)
         # 超過兩行容量時最後一行加省略號
         very_long = self.renderer._build_schedule_context(
             rb.ScheduleDay(1, "鋼琴課", long_items * 2), "今日行程", 1
@@ -862,13 +863,15 @@ class TaskPlanTests(unittest.TestCase):
     def test_adaptive_row_heights(self):
         expected = {
             1: (56, 1, 0),
-            5: (56, 5, 0),
-            6: (50, 6, 0),
-            7: (43, 7, 0),
-            8: (38, 8, 0),
-            9: (34, 9, 0),
-            10: (32, 8, 2),
-            25: (32, 8, 17),
+            3: (56, 3, 0),
+            4: (52, 4, 0),
+            5: (42, 5, 0),
+            6: (35, 6, 0),
+            7: (30, 7, 0),
+            8: (26, 8, 0),
+            9: (26, 7, 2),
+            10: (26, 7, 3),
+            25: (26, 7, 18),
         }
         for n, (row_h, shown, hidden) in expected.items():
             tasks = [_make_display(f"任務 {i}", order=i) for i in range(n)]
@@ -933,18 +936,18 @@ class TaskPlanTests(unittest.TestCase):
                     self.assertGreaterEqual(layout.y0, prev_y1)
                 prev_y1 = layout.y1
             if plan.overflow_y is not None:
-                self.assertEqual(plan.overflow_y, rb.TASKS_TOP + 8 * rb.ROW_H_MANY)
+                self.assertEqual(plan.overflow_y, rb.TASKS_TOP + rb.VISIBLE_ROWS_MANY * rb.ROW_H_MANY)
                 self.assertLessEqual(plan.overflow_y + plan.metrics.row_h, rb.TASKS_BOTTOM)
 
-    def test_fixture_11_tasks_show_8_plus_overflow_row(self):
+    def test_fixture_11_tasks_show_7_plus_overflow_row(self):
         display = rb.select_tasks(rb.parse_tasks_csv(TASKS_CSV.read_text(encoding="utf-8")), date(2026, 12, 21))
         self.assertEqual(len(display), 11)
         plan = self.renderer.plan_tasks(display)
-        self.assertEqual(plan.metrics.row_h, 32)
-        self.assertEqual(len(plan.layouts), 8)
-        self.assertEqual(plan.hidden_count, 3)
-        self.assertEqual(plan.overflow_y, rb.TASKS_TOP + 8 * rb.ROW_H_MANY)
-        self.assertEqual(plan.overflow_text, "...尚有 3 項未顯示")
+        self.assertEqual(plan.metrics.row_h, 26)
+        self.assertEqual(len(plan.layouts), 7)
+        self.assertEqual(plan.hidden_count, 4)
+        self.assertEqual(plan.overflow_y, rb.TASKS_TOP + rb.VISIBLE_ROWS_MANY * rb.ROW_H_MANY)
+        self.assertEqual(plan.overflow_text, "...尚有 4 項未顯示")
         self.assertLessEqual(plan.overflow_y + plan.metrics.row_h, rb.TASKS_BOTTOM)
 
     def test_long_task_title_truncated_with_ellipsis(self):
@@ -1223,12 +1226,14 @@ class RenderOutputTests(unittest.TestCase):
         diff = ImageChops.difference(img_am, img_pm)
         bbox = diff.getbbox()
         self.assertIsNotNone(bbox)
-        # 21:00 切換：左欄上方（日期/氣象）與右欄（今日行程→明日行程、星期徽章、行程清單、必帶物品）會變；
-        # 左欄下方待辦清單/進度與底部狀態列完全相同
+        # 21:00 切換：左欄上方（日期/氣象）、右欄（今日行程→明日行程、星期徽章、行程清單）與
+        # 左欄底部必帶物品框會變；左欄待辦清單區域與底部狀態列完全相同
         self.assertLess(bbox[1], 344)  # 氣象/分隔線以上有變
         self.assertLessEqual(bbox[3], rb.ITEMS_BOX_TOP + rb.ITEMS_BOX_H)
-        left_lower = (0, rb.LEFT_DIVIDER_Y, self.geo40.split_x, rb.FOOTER_TOP)
-        self.assertEqual(img_am.crop(left_lower).tobytes(), img_pm.crop(left_lower).tobytes())
+        left_tasks = (0, rb.LEFT_DIVIDER_Y, self.geo40.split_x, rb.TASKS_BOTTOM + 1)
+        self.assertEqual(img_am.crop(left_tasks).tobytes(), img_pm.crop(left_tasks).tobytes())
+        left_items_box = (0, rb.ITEMS_BOX_TOP, self.geo40.split_x, rb.ITEMS_BOX_TOP + rb.ITEMS_BOX_H)
+        self.assertNotEqual(img_am.crop(left_items_box).tobytes(), img_pm.crop(left_items_box).tobytes())
         footer = (0, rb.FOOTER_TOP, 1024, 758)
         self.assertEqual(img_am.crop(footer).tobytes(), img_pm.crop(footer).tobytes())
         right_col = (self.geo40.split_x, 0, 1024, rb.FOOTER_TOP)
@@ -1318,8 +1323,8 @@ class RenderOutputTests(unittest.TestCase):
         self.assertEqual(img.size, (1024, 758))
         self.assertEqual(img.mode, "L")
         # 空白任務與無行程時仍應有內容（提示文字）
-        self.assertLess(img.crop((self.geo40.rx, 168, self.geo40.rr, rb.TASKS_BOTTOM)).getextrema()[0], 200)
-        self.assertLess(img.crop((self.geo40.lx, 272, self.geo40.lr, 592)).getextrema()[0], 200)
+        self.assertLess(img.crop((self.geo40.rx, 40, self.geo40.rr, rb.RIGHT_AGENDA_BOTTOM)).getextrema()[0], 200)
+        self.assertLess(img.crop((self.geo40.lx, 272, self.geo40.lr, rb.ITEMS_BOX_TOP)).getextrema()[0], 200)
 
     def test_many_tasks_and_long_items_render_without_overflow(self):
         tasks = [
@@ -1335,7 +1340,7 @@ class RenderOutputTests(unittest.TestCase):
         display = rb.select_tasks(tasks, date(2026, 12, 21))
         self.assertEqual(len(display), 25)
         plan = self.renderer40.plan_tasks(display)
-        self.assertEqual((len(plan.layouts), plan.hidden_count), (8, 17))
+        self.assertEqual((len(plan.layouts), plan.hidden_count), (7, 18))
         self.assertIsNotNone(plan.overflow_y)
         self.assertLessEqual(plan.overflow_y + plan.metrics.row_h, rb.TASKS_BOTTOM)
 

@@ -139,7 +139,7 @@ HEART_PATH = (
 
 # ---- 待辦區（v2.4：左欄下方精簡列；右欄為「今日行程」） ----
 TASKS_TOP = 394
-TASKS_BOTTOM = 700
+TASKS_BOTTOM = ITEMS_BOX_TOP - 10  # 605：攜帶物品框（y615）上方保留 10px
 RIGHT_TITLE_Y = 64
 PROGRESS_BAR_W = 160
 PROGRESS_BAR_H = 10
@@ -149,14 +149,15 @@ DATE_FONT_SIZE = 44
 WEEKDAY_FONT_SIZE = 30
 EMPTY_TASKS_FONT_SIZE = 22
 
-BASE_ROW_H = 48  # 精簡列基準高度（字型 22px、核取方塊 22px、膠囊 44×24）
-ROW_H_5_OR_LESS = 56
-ROW_H_6 = 50
-ROW_H_7 = 43
-ROW_H_8 = 38
-ROW_H_9 = 34
-ROW_H_MANY = 32  # >9 筆：列高 32，顯示 8 筆＋溢位列
-VISIBLE_ROWS_MANY = 8
+BASE_ROW_H = 48  # 精簡列基準高度（字型 22px、列首圓點 14px、膠囊 44×24）
+ROW_H_LE_3 = 56  # 1–3 筆：列高 56（最多 168px）
+ROW_H_4 = 52     # 4 筆：52×4=208px
+ROW_H_5 = 42     # 5 筆：42×5=210px
+ROW_H_6 = 35     # 6 筆：35×6=210px
+ROW_H_7 = 30     # 7 筆：30×7=210px
+ROW_H_8 = 26     # 8 筆：26×8=208px
+ROW_H_MANY = 26  # >8 筆：列高 26，顯示 7 筆＋溢位列（8×26=208px）
+VISIBLE_ROWS_MANY = 7
 OVERFLOW_FONT_SIZE = 18
 
 WEEKDAY_CHARS = {1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日"}
@@ -1004,11 +1005,19 @@ class BoardRenderer:
         cap_h = max(18, _round(24 * scale))
         cap_x = _round(28 * scale)
         cap_r = max(2, _round(4 * scale))
-        task_x = _round(80 * scale)
+        task_x = max(_round(80 * scale), cap_x + cap_w + 4)
         routine_scale = cb_size / 28.0
         routine_transform = f"translate(0, {cb_top}) scale({routine_scale:.4f})"
         routine_stroke_width = round(2.8 / routine_scale, 2)
-        sep_y = row_h - (8 if row_h >= 48 else 6)
+        if row_h >= 48:
+            sep_inset = 8
+        elif row_h >= 32:
+            sep_inset = 6
+        elif row_h >= 28:
+            sep_inset = 4
+        else:
+            sep_inset = 2
+        sep_y = row_h - sep_inset
         dot_cx = cb_size / 2.0
         dot_r = max(4, _round(cb_size * 0.30))
         done_dot_r = max(5, _round(cb_size * 0.36))
@@ -1073,27 +1082,28 @@ class BoardRenderer:
         return text, note, cap_label
 
     def plan_tasks(self, tasks: Sequence[DisplayTask]) -> TaskPlan:
-        """計算要顯示的任務、列高與每列文字（>7 筆時動態縮小列高與字型）。
+        """計算要顯示的任務、列高與每列文字（配合左欄底部攜帶物品框，總高上限 211px）。
 
-        * 1~7 筆：列高 76、全部顯示
-        * 8 筆：列高 66
-        * 9 筆：列高 59
-        * >9 筆：列高 57（縮小 0.75 倍），顯示前 8 筆＋溢位列「...尚有 N 項未顯示」
+        * 1–3 筆：列高 56，全部顯示
+        * 4 筆：列高 52；5 筆：42；6 筆：35；7 筆：30；8 筆：26，全部顯示
+        * >8 筆：列高 26，顯示前 7 筆＋溢位列「...尚有 N 項未顯示」
         """
         n = len(tasks)
         if n == 0:
-            return TaskPlan(layouts=(), hidden_count=0, metrics=self.build_metrics(ROW_H_5_OR_LESS))
+            return TaskPlan(layouts=(), hidden_count=0, metrics=self.build_metrics(ROW_H_LE_3))
 
-        if n <= 5:
-            row_h, visible = ROW_H_5_OR_LESS, n
+        if n <= 3:
+            row_h, visible = ROW_H_LE_3, n
+        elif n == 4:
+            row_h, visible = ROW_H_4, 4
+        elif n == 5:
+            row_h, visible = ROW_H_5, 5
         elif n == 6:
             row_h, visible = ROW_H_6, 6
         elif n == 7:
             row_h, visible = ROW_H_7, 7
         elif n == 8:
             row_h, visible = ROW_H_8, 8
-        elif n == 9:
-            row_h, visible = ROW_H_9, 9
         else:
             row_h, visible = ROW_H_MANY, VISIBLE_ROWS_MANY
 
@@ -1372,7 +1382,7 @@ class BoardRenderer:
         label_y = ITEMS_BOX_TOP + 21
         line_ys: list[int] = []
         if has_items:
-            items_max_w = max(40, self.rw - 38)
+            items_max_w = max(40, self.lw - 38)
             lines = wrap_text(items_text, self._font("bold", ITEMS_FONT), items_max_w, 2)
             if len(lines) <= 1:
                 line_ys = [ITEMS_BOX_TOP + 50][: len(lines)]
@@ -1415,9 +1425,9 @@ class BoardRenderer:
                 "line_ys": line_ys,
                 "label_y": label_y,
                 "empty_y": ITEMS_BOX_TOP + _round(ITEMS_BOX_H / 2.0) + 7,
-                "box_x": self.rx,
+                "box_x": self.lx,
                 "box_y": ITEMS_BOX_TOP,
-                "box_w": self.rw,
+                "box_w": self.lw,
                 "box_h": ITEMS_BOX_H,
             },
         }
