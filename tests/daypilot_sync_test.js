@@ -158,7 +158,8 @@ function makeContext(opts) {
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null),
-        setProperty: (k, v) => { props[k] = String(v); }
+        setProperty: (k, v) => { props[k] = String(v); },
+        deleteProperty: (k) => { delete props[k]; }
       })
     },
     LockService: {

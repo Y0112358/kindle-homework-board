@@ -837,7 +837,8 @@ function codeServeDayPilotStatus_(params) {
       has_email: !!emailRaw,
       sync_trigger_count: triggerCount,
       last_sync_at: props.getProperty('DAY_PILOT_LAST_SYNC_AT') || '',
-      last_error: props.getProperty('DAY_PILOT_LAST_ERROR') || ''
+      last_error: props.getProperty('DAY_PILOT_LAST_ERROR') || '',
+      last_weather_warn: props.getProperty('DAY_PILOT_LAST_WEATHER_WARN') || ''
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     console.error('codeServeDayPilotStatus_ failed: ' + (err && err.stack ? err.stack : err));

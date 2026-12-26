@@ -185,7 +185,7 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
 - 同步只在台灣時間 05:00～22:59 每 15 分鐘執行（`⟳ 立即同步 DayPilot 行程` 可略過時段限制手動執行）；
   讀取失敗時**不會改動**任何工作表，看板維持原內容；結果寫在 `DAY_PILOT_LAST_SYNC_AT`／`DAY_PILOT_LAST_ERROR`。
 - **準備物品（`prepareItems`）規則**：DayPilot 每張任務卡的 `prepareItems` 為字串陣列（已正規化 trim、去重、每項最多 30 字、最多 12 項）；舊存檔沒有此 key 或格式壞掉一律視為 `[]`。只讀任務上的 `prepareItems`（專案已帶入每週實例）。被既有規則排除的任務（預設、無法完成、已完成專案、週數耗盡、未到 startDate、上週以前完成的單次）不會貢獻物品。
-- **雨傘規則**：GAS 同步時抓 Open-Meteo `daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=7`（與 `renderer/weather.py` 相同預設座標 `WEATHER_LAT=25.036`／`WEATHER_LON=121.446`，可用 ScriptProperties 覆寫）；每個 weekday 對應「從今天起算下一次出現日」（今天含在內，例如週五的週一＝下週一，全部落在 7 天預報內）。該日機率 `>= 40` → 末尾加「雨傘」，`< 40`／無值／抓取失敗（HTTP 非 200、網路錯誤、JSON 壞掉）→ 不加雨傘，只記一行 warning，其餘照常同步寫入，不讓同步失敗。
+- **雨傘規則**：GAS 同步時抓 Open-Meteo `daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=7`（與 `renderer/weather.py` 相同預設座標 `WEATHER_LAT=25.036`／`WEATHER_LON=121.446`，可用 ScriptProperties 覆寫）；每個 weekday 對應「從今天起算下一次出現日」（今天含在內，例如週五的週一＝下週一，全部落在 7 天預報內）。該日機率 `>= 40` → 末尾加「雨傘」，`< 40`／無值／抓取失敗（HTTP 非 200、網路錯誤、JSON 壞掉）→ 不加雨傘，只記一行 warning，其餘照常同步寫入，不讓同步失敗。抓取失敗會自動重試一次（間隔 400ms）；若兩次都失敗，warning 與時間會寫入指令碼屬性 `DAY_PILOT_LAST_WEATHER_WARN`，可由 `action=daypilot_status` 的 `last_weather_warn` 查看，成功後自動清除。
 - `dpApplySchedule_` 同時更新 `periods`（`scheduleUpdated`）與 `items`（`itemsUpdated`）：只寫這兩欄並設 `@` 文字格式、`=` 開頭加單引號，內容相同就跳過；沒有物品且不下雨時寫入空字串（會清掉舊的手動內容，DayPilot 是唯一來源）。
 - 注意：`dp_` 開頭的待辦任務由 DayPilot 管理，在網頁待辦頁修改或刪除會在下次同步被覆寫；
   `Schedule.periods` 與 `Schedule.items` 也都由 DayPilot 同步管理，手動改 Sheets 會在下次同步被覆寫。

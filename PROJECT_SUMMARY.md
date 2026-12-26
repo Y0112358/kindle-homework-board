@@ -763,4 +763,4 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 
 **線上驗證**
 - `action=daypilot_sync` 回傳 `itemsUpdated`（第一次 5）；Schedule CSV 顯示上述 items；dispatch workflow 後線上 `board.png` 的左下必帶物品框顯示「必帶物品提醒 雨傘」（`dist/live_check/board_online_v246c_preview.png`）。
-- 注意：GAS trigger 在某次 10:26 執行時天氣抓取疑似瞬時失敗，items 的雨傘曾被清空；手動 sync 後恢復，之後天氣失敗仍會依規格不加雨傘（只記 warning、不影響同步）。
+- 注意：GAS trigger 在 10:26、11:41 執行時天氣抓取疑似瞬時失敗，items 的雨傘曾被清空；手動 sync 後恢復。為此部署 v18：`dpFetchRainProbabilities_` 失敗自動重試一次（Utilities.sleep 400ms）；兩次都失敗時把時間與錯誤寫入指令碼屬性 `DAY_PILOT_LAST_WEATHER_WARN`（`action=daypilot_status` 新增 `last_weather_warn` 欄位），成功後清除；仍維持「失敗不加雨傘、只 warning、不影響同步」。`daypilot_sync` 端點仍是即時恢復手段。

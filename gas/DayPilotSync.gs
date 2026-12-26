@@ -230,29 +230,54 @@ function dpWarn_(msg) {
  */
 function dpFetchRainProbabilities_(now) {
   var map = {};
-  try {
-    var props = getScriptProps_();
-    var lat = String(props.getProperty('WEATHER_LAT') || '').trim() || DP_DEFAULT_WEATHER_LAT_;
-    var lon = String(props.getProperty('WEATHER_LON') || '').trim() || DP_DEFAULT_WEATHER_LON_;
-    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(lat) +
-      '&longitude=' + encodeURIComponent(lon) +
-      '&daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=7';
-    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-    var code = res && typeof res.getResponseCode === 'function' ? res.getResponseCode() : 200;
-    if (code !== 200) throw new Error('HTTP ' + code);
-    var json = JSON.parse(res.getContentText());
-    var daily = json && json.daily;
-    var times = daily && daily.time;
-    var pops = daily && daily.precipitation_probability_max;
-    if (!Array.isArray(times) || !Array.isArray(pops)) throw new Error('回應缺少 daily 預報陣列');
-    for (var i = 0; i < times.length; i++) {
-      var dateStr = String(times[i] === null || times[i] === undefined ? '' : times[i]).trim();
-      var pop = pops[i];
-      if (dateStr && typeof pop === 'number' && isFinite(pop)) map[dateStr] = pop;
+  var lastErr = null;
+  for (var attempt = 1; attempt <= 2; attempt++) {
+    try {
+      var props = getScriptProps_();
+      var lat = String(props.getProperty('WEATHER_LAT') || '').trim() || DP_DEFAULT_WEATHER_LAT_;
+      var lon = String(props.getProperty('WEATHER_LON') || '').trim() || DP_DEFAULT_WEATHER_LON_;
+      var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(lat) +
+        '&longitude=' + encodeURIComponent(lon) +
+        '&daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=7';
+      var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+      var code = res && typeof res.getResponseCode === 'function' ? res.getResponseCode() : 200;
+      if (code !== 200) throw new Error('HTTP ' + code);
+      var json = JSON.parse(res.getContentText());
+      var daily = json && json.daily;
+      var times = daily && daily.time;
+      var pops = daily && daily.precipitation_probability_max;
+      if (!Array.isArray(times) || !Array.isArray(pops)) throw new Error('回應缺少 daily 預報陣列');
+      for (var i = 0; i < times.length; i++) {
+        var dateStr = String(times[i] === null || times[i] === undefined ? '' : times[i]).trim();
+        var pop = pops[i];
+        if (dateStr && typeof pop === 'number' && isFinite(pop)) map[dateStr] = pop;
+      }
+      try {
+        if (props.getProperty('DAY_PILOT_LAST_WEATHER_WARN')) props.deleteProperty('DAY_PILOT_LAST_WEATHER_WARN');
+      } catch (e) {
+        // 狀態紀錄失敗不影響同步
+      }
+      return map;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) {
+        try {
+          if (Utilities && typeof Utilities.sleep === 'function') Utilities.sleep(400);
+        } catch (e) {
+          // 測試環境沒有 Utilities.sleep 時直接重試
+        }
+      }
     }
-  } catch (err) {
-    dpWarn_('DayPilot 同步：Open-Meteo 天氣預報抓取失敗，本次略過雨傘規則（' + errMessage_(err) + '）');
   }
+  try {
+    getScriptProps_().setProperty(
+      'DAY_PILOT_LAST_WEATHER_WARN',
+      Utilities.formatDate(new Date(), DP_TZ_, "yyyy-MM-dd'T'HH:mm:ss") + ' ' + errMessage_(lastErr)
+    );
+  } catch (e) {
+    // 狀態紀錄失敗不影響同步
+  }
+  dpWarn_('DayPilot 同步：Open-Meteo 天氣預報抓取失敗，本次略過雨傘規則（' + errMessage_(lastErr) + '）');
   return map;
 }
 
