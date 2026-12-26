@@ -20,6 +20,15 @@ const assert = require('assert');
 
 const GAS_DIR = path.join(__dirname, '..', 'gas');
 
+// 天氣 stub：以 NOW_FRI（2026-12-25 週五）為今天，預報 7 天
+// 下週一 12/28 = 40（會加雨傘）、週二 12/29 = 39（不加）、週三 12/30 = null（不加）
+const DEFAULT_WEATHER = {
+  daily: {
+    time: ['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'],
+    precipitation_probability_max: [10, 20, 30, 40, 39, null, 0]
+  }
+};
+
 /* ---------- 假的 Apps Script 環境 ---------- */
 
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -129,6 +138,7 @@ function makeContext(opts) {
   const context = {
     console: {
       log: (m) => logs.push(String(m)),
+      warn: (m) => logs.push('WARN ' + String(m)),
       error: (m) => logs.push('ERR ' + String(m))
     },
     Utilities: {
@@ -195,6 +205,14 @@ function makeContext(opts) {
             getContentText: () => JSON.stringify({ fields: { data: { stringValue: JSON.stringify(opts.save || {}) } } })
           };
         }
+        if (url.indexOf('api.open-meteo.com') !== -1) {
+          if (opts.weatherHandler) return opts.weatherHandler(url, options);
+          const w = (opts.weather && typeof opts.weather === 'object') ? opts.weather : DEFAULT_WEATHER;
+          return {
+            getResponseCode: () => w.__status || 200,
+            getContentText: () => w.__body !== undefined ? String(w.__body) : JSON.stringify(w)
+          };
+        }
         throw new Error('測試沒有預期的 fetch：' + url);
       }
     }
@@ -247,46 +265,46 @@ function buildSave() {
     weeklyMissions: {
       '1': [
         // 系統預設 → 排除
-        mission('m1', '整理書桌', { fromPresetId: 'm1', isRecurring: true, repeatDays: [1], scheduledTime: '2026-12-21T18:00:00.000' }),
+        mission('m1', '整理書桌', { fromPresetId: 'm1', isRecurring: true, repeatDays: [1], scheduledTime: '2026-12-21T18:00:00.000', prepareItems: ['不該出現'] }),
         // 週期＋有時間 → 任務列 + 行程列
-        mission('g_piano_d1', '練鋼琴', { dimension: 'techArt', subTag: '音樂', isRecurring: true, repeatDays: [1], scheduledTime: '2026-12-21T19:00:00.000' }),
+        mission('g_piano_d1', '練鋼琴', { dimension: 'techArt', subTag: '音樂', isRecurring: true, repeatDays: [1], scheduledTime: '2026-12-21T19:00:00.000', prepareItems: ['調音器', '琴譜'] }),
         // 上週以前就完成的單次任務 → 不上板
-        mission('s_old_done', '舊單次作業', { isCompleted: true, subTag: '數學', scheduledTime: '2026-12-21T17:00:00.000' }),
+        mission('s_old_done', '舊單次作業', { isCompleted: true, subTag: '數學', scheduledTime: '2026-12-21T17:00:00.000', prepareItems: ['舊物'] }),
         // 本週完成的單次任務 → 上板且 done=true
-        mission('s_this_done', '本週單次任務', { isCompleted: true, subTag: '英文' }),
+        mission('s_this_done', '本週單次任務', { isCompleted: true, subTag: '英文', prepareItems: ['鉛筆盒'] }),
         // 單次未完成
-        mission('s_undone', '未完成單次任務', { isCompleted: false, subTag: '國語文' }),
+        mission('s_undone', '未完成單次任務', { isCompleted: false, subTag: '國語文', prepareItems: ['課本', '鉛筆盒'] }),
         // 週期任務：isUnable 是上週殘留（不在本週 unableLog）→ 視為本週仍要顯示
-        mission('g_unable_stale', '上週殘留無法完成', { isRecurring: true, repeatDays: [1], isUnable: true, subTag: '自然' }),
+        mission('g_unable_stale', '上週殘留無法完成', { isRecurring: true, repeatDays: [1], isUnable: true, subTag: '自然', prepareItems: ['跳繩'] }),
         // 週期任務：本週 unableLog 有紀錄 → 排除
-        mission('g_unable_now', '本週已判無法完成', { isRecurring: true, repeatDays: [1], isUnable: true }),
+        mission('g_unable_now', '本週已判無法完成', { isRecurring: true, repeatDays: [1], isUnable: true, prepareItems: ['不該出現'] }),
         // 週期任務：上週的 isCompleted 殘留（本週 completedLog 沒有）→ 視為本週未完成
-        mission('g_stale_done', '上週完成但未開啟', { isRecurring: true, repeatDays: [1], isCompleted: true, subTag: '社會' })
+        mission('g_stale_done', '上週完成但未開啟', { isRecurring: true, repeatDays: [1], isCompleted: true, subTag: '社會', prepareItems: ['橡皮擦'] })
       ],
       '2': [
         // 專案實例
-        mission('p_555_d2', '讀一章', { isRecurring: true, repeatDays: [2], projectId: 'p_555', subTag: '國語文', groupId: 'p_555' }),
+        mission('p_555_d2', '讀一章', { isRecurring: true, repeatDays: [2], projectId: 'p_555', subTag: '國語文', groupId: 'p_555', prepareItems: ['專案本'] }),
         // 已完成專案的殘留 → 排除
-        mission('p_done_d2', '已完成專案殘留', { isRecurring: true, repeatDays: [2], projectId: 'p_done', subTag: '數學', groupId: 'p_done' }),
+        mission('p_done_d2', '已完成專案殘留', { isRecurring: true, repeatDays: [2], projectId: 'p_done', subTag: '數學', groupId: 'p_done', prepareItems: ['不該出現'] }),
         // 週數已滿但 isCompleted 還沒標的專案殘留（ProjectTask.isFinished 語意）→ 排除
-        mission('p_full_d2', '週數已滿專案殘留', { isRecurring: true, repeatDays: [2], projectId: 'p_full', subTag: '數學', groupId: 'p_full' }),
+        mission('p_full_d2', '週數已滿專案殘留', { isRecurring: true, repeatDays: [2], projectId: 'p_full', subTag: '數學', groupId: 'p_full', prepareItems: ['不該出現'] }),
         // 還沒到開始日 → 排除
-        mission('g_future_d2', '下週才開始', { isRecurring: true, repeatDays: [2], startDate: '2026-12-29' })
+        mission('g_future_d2', '下週才開始', { isRecurring: true, repeatDays: [2], startDate: '2026-12-29', prepareItems: ['不該出現'] })
       ],
       '3': [
-        mission('g_done_d3', '已完成的週期', { isRecurring: true, repeatDays: [3], isCompleted: true, scheduledTime: '2026-12-23T07:30:00.000', subTag: '英文' }),
-        mission('g_read_d3', '早讀英文', { isRecurring: true, repeatDays: [3], scheduledTime: '2026-12-23T07:30:00.000', subTag: '英文' })
+        mission('g_done_d3', '已完成的週期', { isRecurring: true, repeatDays: [3], isCompleted: true, scheduledTime: '2026-12-23T07:30:00.000', subTag: '英文', prepareItems: ['鉛筆盒', '字典'] }),
+        mission('g_read_d3', '早讀英文', { isRecurring: true, repeatDays: [3], scheduledTime: '2026-12-23T07:30:00.000', subTag: '英文', prepareItems: ['字典', '水壺'] })
       ],
       '4': [
         // 週數耗盡（12-07 起 2 週 → 12-21 已是第 3 週）→ 排除
-        mission('g_expired_d4', '已耗盡週期', { isRecurring: true, repeatDays: [4], weekCount: 2, weekStart: '2026-12-07' }),
-        mission('g_room_d4', '收房間', { isRecurring: true, repeatDays: [4], dimension: 'routine', subTag: '整理房間' }),
-        mission('g_class_d4', '晚課', { isRecurring: true, repeatDays: [4], scheduledTime: '2026-12-24T20:00:00.000', subTag: '數學' }),
-        mission('g_dinner_d4', '晚飯', { isRecurring: true, repeatDays: [4], scheduledTime: '2026-12-24T18:00:00.000', subTag: '其他學科' })
+        mission('g_expired_d4', '已耗盡週期', { isRecurring: true, repeatDays: [4], weekCount: 2, weekStart: '2026-12-07', prepareItems: ['不該出現'] }),
+        mission('g_room_d4', '收房間', { isRecurring: true, repeatDays: [4], dimension: 'routine', subTag: '整理房間', prepareItems: ['室內拖鞋'] }),
+        mission('g_class_d4', '晚課', { isRecurring: true, repeatDays: [4], scheduledTime: '2026-12-24T20:00:00.000', subTag: '數學', prepareItems: ['課本', '計算機'] }),
+        mission('g_dinner_d4', '晚飯', { isRecurring: true, repeatDays: [4], scheduledTime: '2026-12-24T18:00:00.000', subTag: '其他學科', prepareItems: ['餐具', '水壺'] })
       ],
       '5': [
         // UTC 時間 → 台北 +8 = 19:00；body 向度 → 其他
-        mission('g_run_d5', '慢跑', { isRecurring: true, repeatDays: [5], scheduledTime: '2026-12-25T11:00:00.000Z', dimension: 'body', subTag: '日常運動' })
+        mission('g_run_d5', '慢跑', { isRecurring: true, repeatDays: [5], scheduledTime: '2026-12-25T11:00:00.000Z', dimension: 'body', subTag: '日常運動', prepareItems: ['運動鞋'] })
       ],
       '6': [],
       '7': []
@@ -374,6 +392,20 @@ function testBuildDesired() {
   assert.strictEqual(desired.schedule[5], '19:00 慢跑');
   assert.strictEqual(desired.schedule[6], '');
   assert.strictEqual(desired.schedule[7], '');
+
+  // 必帶物品：依行程順序（有時間按時間、無時間接在後維持原順序）彙整 prepareItems，
+  // 去重保留第一次，以「、」串接；下週一 12/28 降雨 40% → 末尾加「雨傘」。
+  assert.strictEqual(desired.items[1], '調音器、琴譜、鉛筆盒、課本、跳繩、橡皮擦、雨傘');
+  assert.strictEqual(desired.items[2], '專案本'); // 12/29 降雨 39% → 不加雨傘
+  assert.strictEqual(desired.items[3], '鉛筆盒、字典、水壺'); // 12/30 null → 不加
+  assert.strictEqual(desired.items[4], '餐具、水壺、課本、計算機、室內拖鞋'); // 時間排序後接無時間
+  assert.strictEqual(desired.items[5], '運動鞋');
+  assert.strictEqual(desired.items[6], '');
+  assert.strictEqual(desired.items[7], '');
+  // 排除的任務不得出現在物品清單
+  const allItemsText = Object.keys(desired.items).map((k) => desired.items[k]).join('、');
+  assert.ok(allItemsText.indexOf('不該出現') === -1);
+  assert.ok(allItemsText.indexOf('舊物') === -1);
 }
 
 function testHelpers() {
@@ -393,6 +425,19 @@ function testHelpers() {
   assert.strictEqual(ctx.dpCategoryFor_({ subTag: '視覺藝術', dimension: 'techArt' }), '其他');
   assert.strictEqual(ctx.dpCategoryFor_({ subTag: '', dimension: 'routine' }), '例行');
   assert.strictEqual(ctx.dpCategoryFor_({ subTag: '', dimension: 'body' }), '其他');
+
+  // prepareItems 正規化與去重（去重發生在彙整時）
+  assert.strictEqual(JSON.stringify(ctx.dpNormalizePrepareItems_([' 吉他 ', '', '無人機'])), JSON.stringify(['吉他', '無人機']));
+  assert.strictEqual(JSON.stringify(ctx.dpNormalizePrepareItems_(undefined)), '[]');
+  assert.strictEqual(JSON.stringify(ctx.dpNormalizePrepareItems_('吉他')), '[]');
+  assert.strictEqual(JSON.stringify(ctx.dpNormalizePrepareItems_([123, '吉他'])), '[]');
+
+  // 下一次出現日（今天含在內，Asia/Taipei）
+  const week = ctx.dpWeekInfo_(NOW_FRI);
+  assert.strictEqual(ctx.dpNextOccurrenceDate_(week, 1), '2026-12-28'); // 週五看下週一
+  assert.strictEqual(ctx.dpNextOccurrenceDate_(week, 5), '2026-12-25'); // 今天
+  assert.strictEqual(ctx.dpNextOccurrenceDate_(week, 6), '2026-12-26');
+  assert.strictEqual(ctx.dpNextOccurrenceDate_(week, 7), '2026-12-27');
 }
 
 /* ---------- 2. 寫入工作表 ---------- */
@@ -468,26 +513,32 @@ function testApplyDesired() {
   // 新列有補核取方塊
   assert.ok(ts.checkboxCalls.length >= stats.inserted);
 
-  // Schedule：periods 更新、items 保留、沒有內容的星期不新增列
+  // Schedule：periods 與 items 都由 DayPilot 同步寫入；沒有內容的星期不新增列
   assert.strictEqual(ss.rows[1][1], '19:00 練鋼琴');
-  assert.strictEqual(ss.rows[1][2], '運動服、水壺');
+  assert.strictEqual(ss.rows[1][2], '調音器、琴譜、鉛筆盒、課本、跳繩、橡皮擦、雨傘');
   assert.strictEqual(ss.rows[2][1], '');
-  assert.strictEqual(ss.rows[2][2], '直笛');
+  assert.strictEqual(ss.rows[2][2], '專案本');
   assert.strictEqual(ss.rows[3][1], '✓ 07:30 已完成的週期\n07:30 早讀英文');
-  assert.strictEqual(ss.rows[3][2], '美勞用具');
+  assert.strictEqual(ss.rows[3][2], '鉛筆盒、字典、水壺');
   assert.strictEqual(ss.rows[4][1], '18:00 晚飯\n20:00 晚課');
+  assert.strictEqual(ss.rows[4][2], '餐具、水壺、課本、計算機、室內拖鞋');
   assert.strictEqual(ss.rows[5][1], '19:00 慢跑');
-  assert.strictEqual(ss.rows[5][2], '跳繩');
+  assert.strictEqual(ss.rows[5][2], '運動鞋');
   assert.strictEqual(ss.rows[6][1], '');
   assert.strictEqual(ss.rows[7][1], '');
-  assert.strictEqual(ss.rows[7][2], '教會');
-  // 1,3,4,5 有變（2,6,7 本來就是空的）→ 4 天
+  assert.strictEqual(ss.rows[7][2], ''); // 舊手動「教會」被 DayPilot 空值覆寫
+  // 1,3,4,5 的 periods 有變 → 4 天（2 的 periods 原本就空）
   assert.strictEqual(stats.scheduleUpdated, 4);
+  // items：1,2,3,4,5,7 有變（7 被清空；6 本來就空）→ 6 天
+  assert.strictEqual(stats.itemsUpdated, 6);
 
   // 冪等：再跑一次不應有任何寫入
   const stats2 = ctx.dpApplyDesired_(desired);
-  assert.strictEqual(JSON.stringify(stats2), JSON.stringify({ inserted: 0, updated: 0, cleared: 0, scheduleUpdated: 0 }));
-  assert.deepStrictEqual(ss.rows[7], [7, '', '教會']);
+  assert.strictEqual(
+    JSON.stringify(stats2),
+    JSON.stringify({ inserted: 0, updated: 0, cleared: 0, scheduleUpdated: 0, itemsUpdated: 0 })
+  );
+  assert.deepStrictEqual(ss.rows[7], [7, '', '']);
 }
 
 function testApplyScheduleCreatesMissingWeekday() {
@@ -509,9 +560,15 @@ function testApplyScheduleCreatesMissingWeekday() {
   assert.ok(byWd[1]);
   assert.ok(byWd[3], '缺少的 weekday 3 應新增');
   assert.strictEqual(byWd[3][1], '✓ 07:30 已完成的週期\n07:30 早讀英文');
-  assert.strictEqual((byWd[3][2] || ''), '');
+  assert.strictEqual(byWd[3][2], '鉛筆盒、字典、水壺');
+  // weekday 2 只有 items（periods 空）也要新增列
+  assert.ok(byWd[2], '缺少但 items 非空的 weekday 2 應新增');
+  assert.strictEqual(byWd[2][1] || '', '');
+  assert.strictEqual(byWd[2][2], '專案本');
   assert.ok(!byWd[6], '沒有內容的 weekday 6 不應新增空列');
-  assert.strictEqual(stats.scheduleUpdated, 4); // 1,3,4,5 有內容；2,6,7 無內容不建列
+  assert.ok(!byWd[7], '沒有內容的 weekday 7 不應新增空列');
+  assert.strictEqual(stats.scheduleUpdated, 4); // 1,3,4,5 有 periods 內容
+  assert.strictEqual(stats.itemsUpdated, 5);     // 1–5 有 items 內容
 }
 
 /* ---------- 3. 同步入口 ---------- */
@@ -656,6 +713,125 @@ function testUpdateScheduleItemsWeek() {
   assert.strictEqual(badPin.ok, false);
 }
 
+/* ---------- 6. 必帶物品 prepareItems 與天氣雨傘規則 ---------- */
+
+function testPrepareItemsAndWeatherRules() {
+  const ctx = makeContext({});
+  const rain = ctx.dpFetchRainProbabilities_(NOW_FRI);
+  assert.strictEqual(rain['2026-12-25'], 10);
+  assert.strictEqual(rain['2026-12-28'], 40);
+  assert.strictEqual(rain['2026-12-29'], 39);
+  assert.ok(!('2026-12-30' in rain)); // null 不放進 map
+  const weatherCall = ctx.__fake.fetchCalls.find((c) => c.url.indexOf('api.open-meteo.com') !== -1);
+  assert.ok(weatherCall, '應呼叫 Open-Meteo');
+  assert.ok(weatherCall.url.indexOf('daily=precipitation_probability_max') !== -1);
+  assert.ok(weatherCall.url.indexOf('timezone=Asia%2FTaipei') !== -1);
+  assert.ok(weatherCall.url.indexOf('forecast_days=7') !== -1);
+  assert.ok(weatherCall.url.indexOf('latitude=25.036') !== -1);
+  assert.ok(weatherCall.url.indexOf('longitude=121.446') !== -1);
+
+  const save = buildSave();
+  const d40 = ctx.dpBuildDesired_(save, NOW_FRI, { '2026-12-28': 40 });
+  assert.ok(d40.items[1].endsWith('、雨傘'));
+  const d39 = ctx.dpBuildDesired_(save, NOW_FRI, { '2026-12-28': 39 });
+  assert.strictEqual(d39.items[1], '調音器、琴譜、鉛筆盒、課本、跳繩、橡皮擦');
+  const dNoValue = ctx.dpBuildDesired_(save, NOW_FRI, {});
+  assert.strictEqual(dNoValue.items[1], '調音器、琴譜、鉛筆盒、課本、跳繩、橡皮擦');
+
+  // 清單已有「雨傘」→ 不重複加（位置保留）
+  const save2 = buildSave();
+  save2.weeklyMissions['5'][0].prepareItems = ['雨傘', '運動鞋', '雨傘'];
+  const dHas = ctx.dpBuildDesired_(save2, NOW_FRI, { '2026-12-25': 40 });
+  assert.strictEqual(dHas.items[5], '雨傘、運動鞋');
+
+  // WEATHER_LAT / WEATHER_LON 可覆寫
+  const ctx2 = makeContext({ props: { WEATHER_LAT: '24.5', WEATHER_LON: '120.9' } });
+  ctx2.dpFetchRainProbabilities_(NOW_FRI);
+  const call2 = ctx2.__fake.fetchCalls.find((c) => c.url.indexOf('api.open-meteo.com') !== -1);
+  assert.ok(call2.url.indexOf('latitude=24.5') !== -1);
+  assert.ok(call2.url.indexOf('longitude=120.9') !== -1);
+
+  // 舊存檔沒有 prepareItems、格式壞掉 → 當 []，不報錯
+  const oldSave = {
+    weeklyMissions: {
+      '1': [mission('g_old', '舊任務', { isRecurring: true, repeatDays: [1], scheduledTime: '2026-12-21T09:00:00.000' })]
+    }
+  };
+  assert.strictEqual(ctx.dpBuildDesired_(oldSave, NOW_FRI, {}).items[1], '');
+  const badSave = {
+    weeklyMissions: {
+      '1': [mission('g_bad', '壞格式', { isRecurring: true, repeatDays: [1], prepareItems: '吉他' })],
+      '2': [mission('g_bad2', '壞格式2', { isRecurring: true, repeatDays: [2], prepareItems: [123, '吉他'] })]
+    }
+  };
+  const dBad = ctx.dpBuildDesired_(badSave, NOW_FRI, {});
+  assert.strictEqual(dBad.items[1], '');
+  assert.strictEqual(dBad.items[2], '');
+}
+
+function testScheduleItemsOnlyWritesAndEscape() {
+  const scheduleSheet = new FakeSheet('Schedule', [
+    ['weekday', 'periods', 'items'],
+    [1, '09:00 舊行程', '舊物品'],
+    [2, '', '']
+  ]);
+  const tasksSheet = new FakeSheet('Tasks', [['id', 'date', 'category', 'task', 'note', 'done']]);
+  const ctx = makeContext({ sheets: { Tasks: tasksSheet, Schedule: scheduleSheet } });
+  const stats = { scheduleUpdated: 0, itemsUpdated: 0 };
+  ctx.dpApplySchedule_(
+    scheduleSheet,
+    { 1: '09:00 舊行程', 3: '10:00 新行程' },
+    { 1: '=SUM(1)、吉他', 2: '雨傘', 3: '' },
+    stats
+  );
+  assert.strictEqual(scheduleSheet.rows[1][1], '09:00 舊行程'); // periods 不變就不重寫
+  assert.strictEqual(scheduleSheet.rows[1][2], "'=SUM(1)、吉他"); // = 開頭加單引號
+  const byWd = {};
+  for (let i = 1; i < scheduleSheet.rows.length; i++) byWd[Number(scheduleSheet.rows[i][0])] = scheduleSheet.rows[i];
+  assert.strictEqual(JSON.stringify(byWd[2]), JSON.stringify([2, '', '雨傘'])); // 只有 items 也建立列
+  assert.strictEqual(byWd[3][1], '10:00 新行程');
+  assert.strictEqual(byWd[3][2] || '', '');
+  assert.strictEqual(stats.scheduleUpdated, 1); // 只有 row3 的 periods 新寫
+  assert.strictEqual(stats.itemsUpdated, 2);     // row1 + row2 的 items
+
+  // 清空既有 items（DayPilot 已無物品）
+  const stats2 = { scheduleUpdated: 0, itemsUpdated: 0 };
+  ctx.dpApplySchedule_(scheduleSheet, { 1: '09:00 舊行程', 3: '10:00 新行程' }, { 1: '', 2: '', 3: '' }, stats2);
+  assert.strictEqual(byWd[1][2], '');
+  assert.strictEqual(byWd[2][2], '');
+  assert.strictEqual(stats2.itemsUpdated, 2);
+  assert.strictEqual(stats2.scheduleUpdated, 0);
+}
+
+function testWeatherFailureDoesNotFailSync() {
+  const wb = makeWorkbook();
+  const ctx = makeContext({
+    sheets: wb.sheets,
+    save: buildSave(),
+    props: {
+      DAY_PILOT_SA_KEY: '{"client_email":"x@y","private_key":"-----BEGIN PRIVATE KEY-----\\nk\\n-----END PRIVATE KEY-----\\n"}',
+      DAY_PILOT_UID: 'uid-1'
+    },
+    weatherHandler: () => { throw new Error('network down'); }
+  });
+  const res = ctx.syncDayPilotNow();
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.ok(ctx.__fake.logs.some((m) => m.indexOf('WARN') === 0 && m.indexOf('天氣') !== -1));
+  // 天氣失敗 → 週一 items 仍寫入，但沒有雨傘
+  const row1 = wb.scheduleSheet.rows.find((r) => Number(r[0]) === 1);
+  assert.strictEqual(row1[2], '調音器、琴譜、鉛筆盒、課本、跳繩、橡皮擦');
+  assert.strictEqual(typeof res.itemsUpdated, 'number');
+  assert.ok(res.itemsUpdated > 0);
+
+  // HTTP 503 / 非 JSON 也只回空 map + warning
+  const ctx503 = makeContext({ weather: { __status: 503, __body: 'service unavailable' } });
+  assert.strictEqual(JSON.stringify(ctx503.dpFetchRainProbabilities_(NOW_FRI)), '{}');
+  assert.ok(ctx503.__fake.logs.some((m) => m.indexOf('WARN') === 0 && m.indexOf('天氣') !== -1));
+  const ctxBad = makeContext({ weather: { __body: 'not json' } });
+  assert.strictEqual(JSON.stringify(ctxBad.dpFetchRainProbabilities_(NOW_FRI)), '{}');
+  assert.ok(ctxBad.__fake.logs.some((m) => m.indexOf('WARN') === 0 && m.indexOf('天氣') !== -1));
+}
+
 /* ---------- 執行 ---------- */
 
 const tests = [
@@ -666,7 +842,10 @@ const tests = [
   testEntrySkipsAndConfig,
   testEntryFetchesAndWrites,
   testTriggerInstallRemove,
-  testUpdateScheduleItemsWeek
+  testUpdateScheduleItemsWeek,
+  testPrepareItemsAndWeatherRules,
+  testScheduleItemsOnlyWritesAndEscape,
+  testWeatherFailureDoesNotFailSync
 ];
 
 let failed = 0;

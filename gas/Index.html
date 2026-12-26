@@ -311,6 +311,14 @@
     .day-schedule-readonly .day-plan-list li { font-size: 14px; font-weight: 700; }
     .day-schedule-readonly .day-plan-list li.done { color: #777777; }
     .day-schedule-readonly .day-plan-empty { margin: 0; font-size: 13.5px; }
+    .day-items-readonly {
+      padding: 8px 10px; border: 1.5px solid #cbd5e1; border-radius: 10px;
+      background: #fff; color: var(--ink);
+      font-size: 14px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere;
+    }
+    .day-items-readonly.empty {
+      border-style: dashed; background: #f8fafc; color: var(--muted); font-weight: 600;
+    }
     .week-actions { margin-top: 12px; }
 
     /* ---------- Bottom tab bar ---------- */
@@ -435,7 +443,7 @@
 
       <!-- ---------- Tab 2: Weekly schedule ---------- -->
       <section id="view-schedule" class="view hidden">
-        <p class="section-hint">行程由 DayPilot 自動同步（唯讀，每 15 分鐘更新，不需填節次）；每天可往下編輯「必帶物品」，完成後按下方按鈕一次儲存整週。</p>
+        <p class="section-hint">行程與必帶物品由 DayPilot 自動同步（唯讀，每 15 分鐘更新）；不需手動編輯。</p>
         <div id="schedule-list"></div>
       </section>
     </main>
@@ -1340,7 +1348,7 @@
         });
       }
 
-      /* ---------------- weekly schedule view (DayPilot 同步行程唯讀＋必帶物品可編輯) ---------------- */
+      /* ---------------- weekly schedule view (DayPilot 同步行程與必帶物品唯讀) ---------------- */
       var WEEK_DAYS = [1, 2, 3, 4, 5, 6, 7];
 
       function renderSchedule() {
@@ -1360,12 +1368,11 @@
 
         var hint = document.createElement('div');
         hint.className = 'week-hint';
-        hint.textContent = '行程由 DayPilot 自動同步（唯讀，每 15 分鐘更新）；每天可往下編輯「必帶物品」，完成後按下方按鈕一次儲存整週。';
+        hint.textContent = '行程與必帶物品由 DayPilot 自動同步（唯讀，每 15 分鐘更新）；降雨機率較高時會自動加上「雨傘」。';
         card.appendChild(hint);
 
         var list = document.createElement('div');
         list.className = 'week-day-list';
-        var itemInputs = {};
 
         WEEK_DAYS.forEach(function (wd) {
           var s = byWd[wd] || { periods: '', items: '' };
@@ -1409,75 +1416,22 @@
           f1.appendChild(ro);
           row.appendChild(f1);
 
-          var f2 = document.createElement('label');
+          var f2 = document.createElement('div');
           f2.className = 'day-field';
           var l2 = document.createElement('span');
           l2.className = 'field-label';
-          l2.textContent = '必帶物品（可編輯）';
-          var ta2 = document.createElement('textarea');
-          ta2.className = 'day-items-input';
-          ta2.rows = 2;
-          ta2.maxLength = 300;
-          ta2.placeholder = '例如：水壺、直笛';
-          ta2.setAttribute('aria-label', (WEEKDAY_NAMES[wd] || '') + ' 必帶物品');
-          ta2.value = s.items || '';
+          l2.textContent = '必帶物品（DayPilot 自動同步，唯讀）';
+          var items = String(s.items || '').replace(/\s+/g, ' ').trim();
+          var ro2 = document.createElement('div');
+          ro2.className = 'day-items-readonly' + (items ? '' : ' empty');
+          ro2.textContent = items || '無特別攜帶物品';
           f2.appendChild(l2);
-          f2.appendChild(ta2);
+          f2.appendChild(ro2);
           row.appendChild(f2);
 
-          itemInputs[wd] = ta2;
           list.appendChild(row);
         });
         card.appendChild(list);
-
-        var actions = document.createElement('div');
-        actions.className = 'week-actions';
-        var saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'btn btn-primary btn-block';
-        saveBtn.textContent = '儲存整週必帶物品';
-        actions.appendChild(saveBtn);
-        card.appendChild(actions);
-
-        saveBtn.addEventListener('click', function () {
-          if (state.busy.schedule) return;
-          var rows = WEEK_DAYS.map(function (wd) {
-            return { weekday: wd, items: itemInputs[wd].value.replace(/\s+/g, ' ').trim() };
-          });
-          var changed = rows.some(function (r) {
-            var orig = byWd[r.weekday] || { periods: '', items: '' };
-            return String(orig.items || '') !== r.items;
-          });
-          if (!changed) {
-            toast('必帶物品沒有變更');
-            return;
-          }
-          state.busy.schedule = true;
-          saveBtn.disabled = true;
-          saveBtn.textContent = '儲存中…';
-          api('updateScheduleItemsWeek', rows).then(function (saved) {
-            var savedMap = {};
-            (saved || []).forEach(function (r) {
-              savedMap[Number(r.weekday)] = String(r.items || '');
-            });
-            state.schedule = WEEK_DAYS.map(function (wd) {
-              var old = byWd[wd] || { weekday: wd, periods: '', items: '' };
-              return {
-                weekday: wd,
-                periods: old.periods || '',
-                items: Object.prototype.hasOwnProperty.call(savedMap, wd) ? savedMap[wd] : (old.items || '')
-              };
-            });
-            toast('整週必帶物品已儲存');
-            state.busy.schedule = false;
-            renderSchedule();
-          }).catch(function (err) {
-            state.busy.schedule = false;
-            saveBtn.disabled = false;
-            saveBtn.textContent = '儲存整週必帶物品';
-            if (!isUnauthorized(err.message)) toast(err.message || '儲存失敗', true);
-          });
-        });
 
         container.appendChild(card);
       }

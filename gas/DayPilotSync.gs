@@ -22,7 +22,11 @@
  *   - 排除 isUnable：週期任務只認「本週」unableLog 的紀錄（跨週殘留的 isUnable
  *     不算——DayPilot 要等下次開啟才會 rollover）；單次任務的 isUnable 是永久的
  *   - Schedule.periods：每個星期幾「有 scheduledTime」的任務，依時間排序，
- *     每行「HH:mm 任務名稱」，已完成項目前加「✓ 」；items（必帶物品）維持手動內容，不覆寫
+ *     每行「HH:mm 任務名稱」，已完成項目前加「✓ 」
+ *   - Schedule.items（必帶物品）：由 DayPilot 任務的 prepareItems 彙整（行程順序：
+ *     有時間依時間升冪，無時間接在後面維持原順序；去重保留第一次），以「、」串接；
+ *     再依 Open-Meteo 當日 precipitation_probability_max >= 40 於末尾加「雨傘」
+ *     （天氣抓取失敗或無預報值則不加，不影響同步）。items 只由同步寫入，保留 periods。
  *   - Tasks：本週七天的任務（date = 本週該星期幾的日期），id = 'dp_' + 任務 id。
  *     只更新／清除 dp_ 列，手動新增的列不動。
  *     分類由 subTag 對應：國語文→國語、英文／第二外語→英語、數學、自然、社會；
@@ -42,6 +46,10 @@ var DP_TZ_ = 'Asia/Taipei';
 var DP_SCOPE_ = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit';
 var DP_TASK_ID_PREFIX_ = 'dp_';
 var DP_DONE_PREFIX_ = '✓ ';
+var DP_RAIN_UMBRELLA_POP_ = 40;  // 與 renderer/weather.py RAIN_UMBRELLA_POP 一致
+var DP_UMBRELLA_ITEM_ = '雨傘';
+var DP_DEFAULT_WEATHER_LAT_ = '25.036';
+var DP_DEFAULT_WEATHER_LON_ = '121.446';
 var DP_SYNC_HOUR_START_ = 5;   // 台灣時間 05:00 起同步
 var DP_SYNC_HOUR_END_ = 23;    // 到 22:59 為止（06:00 第一次產圖前已有當天資料）
 
@@ -178,7 +186,8 @@ function dpSyncEntry_(force) {
     inserted: stats.inserted,
     updated: stats.updated,
     cleared: stats.cleared,
-    scheduleUpdated: stats.scheduleUpdated
+    scheduleUpdated: stats.scheduleUpdated,
+    itemsUpdated: stats.itemsUpdated
   };
 }
 
@@ -201,7 +210,50 @@ function dpSummaryText_(res) {
   var weekdays = ['一', '二', '三', '四', '五', '六', '日'];
   return '今日 ' + res.today + '（週' + (weekdays[res.weekday - 1] || '') + '）\n' +
     '任務 ' + res.tasks + ' 筆（新增 ' + res.inserted + '、更新 ' + res.updated + '、清除 ' + res.cleared + '）\n' +
-    '每週行程更新 ' + res.scheduleUpdated + ' 天';
+    '每週行程更新 ' + res.scheduleUpdated + ' 天、必帶物品更新 ' + (res.itemsUpdated || 0) + ' 天';
+}
+
+/** 一行 warning（相容沒有 console.warn 的執行環境／測試 stub）。 */
+function dpWarn_(msg) {
+  try {
+    if (console && typeof console.warn === 'function') console.warn(msg);
+    else console.log('WARN ' + msg);
+  } catch (e) {
+    // 忽略 logging 錯誤
+  }
+}
+
+/**
+ * 讀取 Open-Meteo 7 天降雨機率（precipitation_probability_max），回傳 { 'yyyy-MM-dd': number }。
+ * 使用與 renderer/weather.py 相同的預設座標，可用指令碼屬性 WEATHER_LAT／WEATHER_LON 覆寫。
+ * 任何錯誤（網路、HTTP 非 200、JSON 格式）都只記一行 warning 並回空 map，不讓同步失敗。
+ */
+function dpFetchRainProbabilities_(now) {
+  var map = {};
+  try {
+    var props = getScriptProps_();
+    var lat = String(props.getProperty('WEATHER_LAT') || '').trim() || DP_DEFAULT_WEATHER_LAT_;
+    var lon = String(props.getProperty('WEATHER_LON') || '').trim() || DP_DEFAULT_WEATHER_LON_;
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(lat) +
+      '&longitude=' + encodeURIComponent(lon) +
+      '&daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=7';
+    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    var code = res && typeof res.getResponseCode === 'function' ? res.getResponseCode() : 200;
+    if (code !== 200) throw new Error('HTTP ' + code);
+    var json = JSON.parse(res.getContentText());
+    var daily = json && json.daily;
+    var times = daily && daily.time;
+    var pops = daily && daily.precipitation_probability_max;
+    if (!Array.isArray(times) || !Array.isArray(pops)) throw new Error('回應缺少 daily 預報陣列');
+    for (var i = 0; i < times.length; i++) {
+      var dateStr = String(times[i] === null || times[i] === undefined ? '' : times[i]).trim();
+      var pop = pops[i];
+      if (dateStr && typeof pop === 'number' && isFinite(pop)) map[dateStr] = pop;
+    }
+  } catch (err) {
+    dpWarn_('DayPilot 同步：Open-Meteo 天氣預報抓取失敗，本次略過雨傘規則（' + errMessage_(err) + '）');
+  }
+  return map;
 }
 
 /* =====================================================================
@@ -342,7 +394,7 @@ function dpShort_(text) {
  * 將 DayPilot 存檔轉成看板要的內容：
  *   { today, weekday, weekDates, schedule: {1..7: 文字}, tasks: [{id,date,category,task,note,done}] }
  */
-function dpBuildDesired_(save, now) {
+function dpBuildDesired_(save, now, rainProbabilities) {
   var week = dpWeekInfo_(now);
   var monday = week.monday;
   var today = week.today;
@@ -351,15 +403,20 @@ function dpBuildDesired_(save, now) {
   var unableThisWeek = dpUnableThisWeekIds_(save, monday, sunday);
   var completedProjects = dpCompletedProjectIds_(save);
   var weekly = (save && save.weeklyMissions && typeof save.weeklyMissions === 'object') ? save.weeklyMissions : {};
+  var rainByDate = rainProbabilities === undefined
+    ? dpFetchRainProbabilities_(now)
+    : (rainProbabilities || {});
 
   var tasks = [];
   var seen = {};
   var schedule = {};
+  var items = {};
 
   for (var w = 1; w <= 7; w++) {
     var dateStr = week.weekDates[w];
     var list = Array.isArray(weekly[String(w)]) ? weekly[String(w)] : [];
     var lines = [];
+    var itemEntries = [];
     for (var i = 0; i < list.length; i++) {
       var m = list[i];
       if (!m || !m.id || !m.name) continue;
@@ -392,6 +449,7 @@ function dpBuildDesired_(save, now) {
 
       var time = dpTimeHm_(m.scheduledTime);
       if (time) lines.push({ time: time, text: (done ? DP_DONE_PREFIX_ : '') + time + ' ' + name, order: i });
+      itemEntries.push({ time: time, order: i, items: dpNormalizePrepareItems_(m.prepareItems) });
 
       var taskId = DP_TASK_ID_PREFIX_ + srcId;
       if (seen[taskId]) continue;
@@ -410,6 +468,26 @@ function dpBuildDesired_(save, now) {
       return a.order - b.order;
     });
     schedule[w] = lines.map(function (x) { return x.text; }).join('\n');
+
+    itemEntries.sort(dpPrepareEntryOrder_);
+    var weekItems = [];
+    var seenItem = {};
+    for (var e = 0; e < itemEntries.length; e++) {
+      var parts = itemEntries[e].items;
+      for (var p = 0; p < parts.length; p++) {
+        var item = parts[p];
+        if (!seenItem[item]) {
+          seenItem[item] = true;
+          weekItems.push(item);
+        }
+      }
+    }
+    var weatherDate = dpNextOccurrenceDate_(week, w);
+    var pop = weatherDate && rainByDate[weatherDate];
+    if (typeof pop === 'number' && isFinite(pop) && pop >= DP_RAIN_UMBRELLA_POP_) {
+      if (weekItems.indexOf(DP_UMBRELLA_ITEM_) === -1) weekItems.push(DP_UMBRELLA_ITEM_);
+    }
+    items[w] = weekItems.join('、');
   }
 
   return {
@@ -417,8 +495,44 @@ function dpBuildDesired_(save, now) {
     weekday: week.todayWeekday,
     weekDates: week.weekDates,
     schedule: schedule,
+    items: items,
     tasks: tasks
   };
+}
+
+/** prepareItems 正規化：非字串陣列或含非字串元素 → []；字串 trim、略過空字串。 */
+function dpNormalizePrepareItems_(raw) {
+  if (!Array.isArray(raw)) return [];
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    if (typeof raw[i] !== 'string') return [];
+    var s = raw[i].trim();
+    if (s) out.push(s);
+  }
+  return out;
+}
+
+/** 必帶物品收集順序：有時間者依時間升冪（同時間維持原順序），無時間者接在後面維持原順序。 */
+function dpPrepareEntryOrder_(a, b) {
+  var at = a.time || '';
+  var bt = b.time || '';
+  if (at && bt) {
+    if (at !== bt) return at < bt ? -1 : 1;
+    return a.order - b.order;
+  }
+  if (at && !bt) return -1;
+  if (!at && bt) return 1;
+  return a.order - b.order;
+}
+
+/** 該 weekday 從今天起算的下一次出現日（今天含在內，yyyy-MM-dd）。 */
+function dpNextOccurrenceDate_(week, weekday) {
+  var dateStr = week.weekDates[weekday];
+  if (!dateStr) return '';
+  if (dateStr >= week.today) return dateStr;
+  var ms = dpParseUtcMs_(dateStr);
+  if (ms === null) return dateStr;
+  return dpFormatUtcDate_(ms + 7 * 86400000);
 }
 
 /**
@@ -595,9 +709,9 @@ function dpApplyDesired_(desired) {
   if (!tasksSheet) throw new Error('找不到 Tasks 工作表，請先執行 setupSheets()');
   var scheduleSheet = ss.getSheetByName(CODE_SCHEDULE_SHEET_);
   if (!scheduleSheet) throw new Error('找不到 Schedule 工作表，請先執行 setupSheets()');
-  var stats = { inserted: 0, updated: 0, cleared: 0, scheduleUpdated: 0 };
+  var stats = { inserted: 0, updated: 0, cleared: 0, scheduleUpdated: 0, itemsUpdated: 0 };
   dpApplyTasks_(tasksSheet, desired.tasks, stats);
-  dpApplySchedule_(scheduleSheet, desired.schedule, stats);
+  dpApplySchedule_(scheduleSheet, desired.schedule, desired.items, stats);
   return stats;
 }
 
@@ -724,9 +838,10 @@ function dpTaskRowDiffers_(row, col, t, tz) {
 }
 
 /**
- * Schedule 工作表：只覆寫 periods 欄（每日行程），items（必帶物品）維持手動內容。
+ * Schedule 工作表：periods（每日行程）與 items（必帶物品）都由 DayPilot 同步寫入；
+ * 只更新這兩個欄位，其他欄位與其他列不動。內容相同就跳過；設 '@' 純文字格式、= 開頭加單引號。
  */
-function dpApplySchedule_(sheet, scheduleByDay, stats) {
+function dpApplySchedule_(sheet, scheduleByDay, itemsByDay, stats) {
   var lastRow = sheet.getLastRow();
   var lastCol = Math.max(sheet.getLastColumn(), 3);
   var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
@@ -734,33 +849,49 @@ function dpApplySchedule_(sheet, scheduleByDay, stats) {
   if (col.weekday === undefined || col.periods === undefined || col.items === undefined) {
     throw new Error('Schedule 標題列格式錯誤，請重新執行 setupSheets()');
   }
+  itemsByDay = itemsByDay || {};
 
   var rowByWd = {};
-  var existing = {};
+  var existingPeriods = {};
+  var existingItems = {};
   if (lastRow >= 2) {
     var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
     for (var i = 0; i < values.length; i++) {
       var wd = Number(values[i][col.weekday]);
       if (wd >= 1 && wd <= 7 && Math.floor(wd) === wd && rowByWd[wd] === undefined) {
         rowByWd[wd] = i + 2;
-        existing[wd] = String(values[i][col.periods] === null || values[i][col.periods] === undefined ? '' : values[i][col.periods]).trim();
+        existingPeriods[wd] = String(values[i][col.periods] === null || values[i][col.periods] === undefined ? '' : values[i][col.periods]).trim();
+        existingItems[wd] = String(values[i][col.items] === null || values[i][col.items] === undefined ? '' : values[i][col.items]).trim();
       }
     }
   }
 
   var nextRow = Math.max(lastRow + 1, 2);
   for (var w = 1; w <= 7; w++) {
-    var desired = String(scheduleByDay[w] || '').trim();
+    var desiredPeriods = String(scheduleByDay[w] || '').trim();
+    var desiredItems = String(itemsByDay[w] === null || itemsByDay[w] === undefined ? '' : itemsByDay[w]).trim();
     var rowNum = rowByWd[w];
+    var periodsChanged;
+    var itemsChanged;
     if (rowNum !== undefined) {
-      if (existing[w] === desired) continue;
+      periodsChanged = existingPeriods[w] !== desiredPeriods;
+      itemsChanged = existingItems[w] !== desiredItems;
+      if (!periodsChanged && !itemsChanged) continue;
     } else {
-      if (!desired) continue; // 沒有內容又不需要清空 → 不新增空列
+      if (!desiredPeriods && !desiredItems) continue; // 沒有內容又不需要清空 → 不新增空列
       rowNum = nextRow++;
       sheet.getRange(rowNum, col.weekday + 1).setNumberFormat('0').setValue(w);
       rowByWd[w] = rowNum;
+      periodsChanged = !!desiredPeriods;
+      itemsChanged = !!desiredItems;
     }
-    sheet.getRange(rowNum, col.periods + 1).setNumberFormat('@').setValue(codePlainText_(desired));
-    stats.scheduleUpdated++;
+    if (periodsChanged) {
+      sheet.getRange(rowNum, col.periods + 1).setNumberFormat('@').setValue(codePlainText_(desiredPeriods));
+      stats.scheduleUpdated++;
+    }
+    if (itemsChanged) {
+      sheet.getRange(rowNum, col.items + 1).setNumberFormat('@').setValue(codePlainText_(desiredItems));
+      stats.itemsUpdated++;
+    }
   }
 }

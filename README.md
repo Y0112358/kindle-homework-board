@@ -37,7 +37,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 │   ├── Code.gs               # Web App 後端：PIN 驗證、CRUD API、CSV / report / status 端點、GitHub Dispatch
 │   ├── DayPilotSync.gs       # DayPilot 同步：Firestore 雲端存檔 → 每週行程（Schedule.periods）＋ dp_ 待辦任務
 │   ├── Setup.gs              # 選單（初始化、每日重置、立即同步 DayPilot、安裝 DayPilot 每 15 分鐘同步）
-│   ├── Index.html            # 手機優先單頁管理介面（待辦事項／每週行程唯讀同步＋必帶物品編輯）
+│   ├── Index.html            # 手機優先單頁管理介面（待辦事項／每週行程與必帶物品唯讀同步）
 │   ├── appsscript.json       # GAS 資訊清單（V8、台北時區、Web App 執行身分與存取權）
 │   └── .clasp.json           # clasp 專案綁定（scriptId）
 ├── renderer/
@@ -160,10 +160,10 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
   - 每筆任務右側有 **✎ 編輯**（可修改日期／科目／任務內容／備註，呼叫 `updateTask`）與 **✕ 刪除**；
     勾選左側方框可快速切換完成狀態。
   - **☑ 批次選取**：進入選取模式後點選多筆任務，底部出現「完成／取消完成／刪除／結束」批次操作列（呼叫 `toggleTask` / `deleteTask`）。
-- **每週行程**（週一～週日、無節次；行程以 DayPilot 為主）：
+- **每週行程**（週一～週日、無節次；行程與必帶物品都以 DayPilot 為主、全程唯讀）：
   - 每天的 **行程** 為唯讀顯示（來自 DayPilot 同步的 `Schedule.periods`，標示「DayPilot 自動同步，唯讀」；已完成項目以灰階顯示、無項目符號，長行續行對齊時間後方；無行程時顯示「尚無行程（等待 DayPilot 同步）」）。
-  - 每天的 **必帶物品** 仍可編輯（textarea）；今天那列會標示「今天」。按 **儲存整週必帶物品** 一次送出七天 items
-    （呼叫 `updateScheduleItemsWeek`，只更新 `items` 欄，**不動 DayPilot 的行程**）。
+  - 每天的 **必帶物品** 也改為唯讀顯示（來自 DayPilot 任務的 `prepareItems`，標示「DayPilot 自動同步，唯讀」；空值顯示「無特別攜帶物品」；今天那列會標示「今天」）。
+    原本的「儲存整週必帶物品」按鈕與 textarea 已移除；`Code.gs` 的 `updateScheduleItemsWeek` 端點保留但不被網頁呼叫，直接在 Sheets 手動改 `items` 會在下次 15 分鐘同步被 DayPilot 覆寫。
 
 ### 7. DayPilot 每日行程同步（`DayPilotSync.gs`）
 
@@ -173,7 +173,8 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
 
 | 看板 | DayPilot 來源 | 規則 |
 | :--- | :--- | :--- |
-| 每週行程（`Schedule.periods`，顯示在看板右欄「今日行程」下方） | 每個星期幾**有提醒時間 `scheduledTime`** 的任務 | 依時間排序，每行 `HH:mm 任務名稱`；已完成項目前加 `✓ `（看板與網頁以灰階顯示）；**只覆寫 `periods`，`items`（必帶物品）維持手動** |
+| 每週行程（`Schedule.periods`，顯示在看板右欄「今日行程」下方） | 每個星期幾**有提醒時間 `scheduledTime`** 的任務 | 依時間排序，每行 `HH:mm 任務名稱`；已完成項目前加 `✓ `（看板與網頁以灰階顯示） |
+| 必帶物品（`Schedule.items`，顯示在看板左欄最下方「必帶物品提醒」框） | 每天有上板任務的 `prepareItems` 字串陣列 | 依行程順序（有時間按時間升冪、無時間接在後維持原順序）收集、去重保留第一次、以「、」串接；該星期幾下一次出現日（今天含在內）Open-Meteo `precipitation_probability_max >= 40` 時在末尾加「雨傘」（已含不重複）；只寫 `items` 欄，保留 `periods` 與其他欄位 |
 | 待辦事項（`Tasks`，顯示在看板左欄「待辦事項」下方） | 本週七天的任務 | `id = dp_<DayPilot 任務 id>`、`date = 本週該星期幾`、`note = HH:mm`、`done` 依 DayPilot 完成紀錄；只更新／清除 `dp_` 列，手動新增的列不動 |
 
 - 不上板：系統預設任務（`fromPresetId` 有值）、宣佈「無法完成」的任務、上週以前已完成的單次任務、
@@ -183,8 +184,11 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
   會停在上一週的 `true`，不可直接信）；單次任務看 `isCompleted`。
 - 同步只在台灣時間 05:00～22:59 每 15 分鐘執行（`⟳ 立即同步 DayPilot 行程` 可略過時段限制手動執行）；
   讀取失敗時**不會改動**任何工作表，看板維持原內容；結果寫在 `DAY_PILOT_LAST_SYNC_AT`／`DAY_PILOT_LAST_ERROR`。
+- **準備物品（`prepareItems`）規則**：DayPilot 每張任務卡的 `prepareItems` 為字串陣列（已正規化 trim、去重、每項最多 30 字、最多 12 項）；舊存檔沒有此 key 或格式壞掉一律視為 `[]`。只讀任務上的 `prepareItems`（專案已帶入每週實例）。被既有規則排除的任務（預設、無法完成、已完成專案、週數耗盡、未到 startDate、上週以前完成的單次）不會貢獻物品。
+- **雨傘規則**：GAS 同步時抓 Open-Meteo `daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=7`（與 `renderer/weather.py` 相同預設座標 `WEATHER_LAT=25.036`／`WEATHER_LON=121.446`，可用 ScriptProperties 覆寫）；每個 weekday 對應「從今天起算下一次出現日」（今天含在內，例如週五的週一＝下週一，全部落在 7 天預報內）。該日機率 `>= 40` → 末尾加「雨傘」，`< 40`／無值／抓取失敗（HTTP 非 200、網路錯誤、JSON 壞掉）→ 不加雨傘，只記一行 warning，其餘照常同步寫入，不讓同步失敗。
+- `dpApplySchedule_` 同時更新 `periods`（`scheduleUpdated`）與 `items`（`itemsUpdated`）：只寫這兩欄並設 `@` 文字格式、`=` 開頭加單引號，內容相同就跳過；沒有物品且不下雨時寫入空字串（會清掉舊的手動內容，DayPilot 是唯一來源）。
 - 注意：`dp_` 開頭的待辦任務由 DayPilot 管理，在網頁待辦頁修改或刪除會在下次同步被覆寫；
-  每天的「必帶物品」仍由網頁／Sheets 手動維護，不受 DayPilot 影響。
+  `Schedule.periods` 與 `Schedule.items` 也都由 DayPilot 同步管理，手動改 Sheets 會在下次同步被覆寫。
 
 ---
 
@@ -255,10 +259,10 @@ curl -I "https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/<B
 ```bash
 pip install -r renderer/requirements.txt
 
-# 單元測試（標準庫 unittest，共 97 項）
+# 單元測試（標準庫 unittest，共 101 項）
 python -m unittest discover -s renderer/tests -p "test_*.py" -v
 
-# DayPilot 同步轉換／寫表與 updateScheduleItemsWeek 測試（Node.js，不需要 Apps Script 環境）
+# DayPilot 同步轉換／寫表／prepareItems 與雨傘規則測試（Node.js，共 11 項，不需要 Apps Script 環境）
 node tests/daypilot_sync_test.js
 
 # 抓天氣 JSON（可選；不給 WEATHER_JSON_PATH 時看板顯示「尚無天氣資料」）
@@ -316,7 +320,7 @@ python renderer/render_board.py
   - 列首符號改為**小圓點**：空心圓＝待辦、實心黑圓＝逾期、空心愛心＝例行（DAILY）、灰底白勾圓＝已完成；未完成列顯示科目膠囊、任務 Bold、右對齊備註；
     已完成列灰字＋刪除線＋淡灰膠囊；過長文字以「…」截斷；無任務顯示置中提示。
   - **必帶物品框（移到左欄最底下）**：x=lx、寬 lw（M40 為 64..392）、**y 615–692（高 77）**；高度為原本 96px 的 80%（96×0.8→77），並由 y 592 往下移動框高的 30%（≈23px→615），底部距 footer 分隔線 20px。
-    非空為 `#1A1A1A` 底＋「必帶物品提醒」18 `#CCC`＋白 26 Bold（單行線 y665；若折到兩行改用 22px 字級、行 y662/684 以維持框內；文字寬度 lw−38）；空為虛線框「無特別攜帶物品」24 Medium（基線 661）。
+    非空為 `#1A1A1A` 底＋「必帶物品提醒」18 `#CCC`＋白 26 Bold（單行線 y665；若折到兩行改用 22px 字級、行 y662/684 以維持框內；文字寬度 lw−38）；空為虛線框「無特別攜帶物品」24 Medium（基線 661）。內容來自 `Schedule.items`（DayPilot `prepareItems`＋雨傘規則）。
 - **右欄：「今日行程」＋星期徽章＋行程進度＋行程清單**：
   - 右上標題 **34 Bold**（`今日行程`／`明日行程`／`下週一行程`，21:00 切換：21:00 前今日、21:00 起明日；週日 21:00 後「下週一行程」；原 30 放大 2 級）
     ＋星期徽章 56×28（18 Bold，支援週一～週日，x 依標題寬度動態定位，y 42–70）。

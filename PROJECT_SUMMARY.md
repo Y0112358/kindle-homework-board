@@ -729,3 +729,38 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 已把新的 `compute_sleep_seconds()` 套用到本機部署副本 `kindle_jailbreak_work/kindle_deploy/update.sh` 與 Kindle 掛載磁碟 `D:\dashboard\update.sh`（保留原 BOARD_URL／REPORT_URL；備份 `update.sh.bak_v3`）。**Kindle 上的舊迴圈程序仍在記憶體中，需在 KUAL 重新按 Start Homework Board 才會載入新腳本**。
 - 網頁「立即更新看板」按鈕 tooltip 同步改為「每 30 分鐘自動更新，05:00–22:30；23:00–05:00 不更新」。
 - README 更新流程圖、網頁介面、cron 說明、版面規格（列高表／物品框位置）與 Kindle 休眠時段表。
+
+### 8.15 v2.4.6 DayPilot「準備物品」prepareItems → Schedule.items 必帶物品＋雨傘規則（2026-12-26 上午）
+
+夥伴提供 DayPilot 新增欄位規格：每張任務卡新增 `prepareItems`（字串陣列，已正規化 trim、去重、每項最多 30 字、最多 12 項；專案會帶到每週實例任務上）。要求把 DayPilot 當天任務的準備物品彙整成 `Schedule.items`（必帶物品），並依 Open-Meteo 降雨機率自動加「雨傘」；DayPilot 成為唯一來源，不再手寫固定物品。
+
+**檢查過程**
+- 最初檢查雲端存檔（`users/{uid}/save/main`）時還沒有 `prepareItems`（74 個頂層欄位與 23 個任務欄位都和舊存檔相同，整份存檔搜尋不到「必帶／攜帶／物品」）；確認 Firestore 只有 `save/main` 一份文件、沒有其他子集合。
+- 檢查時用暫時的 `daypilot_raw`／`daypilot_probe` 端點（需 CSV_TOKEN）讀取，之後已完全移除並部署乾淨版本（v16）；使用者期間刪除 `KEY.txt` 不影響，因服務帳戶金鑰／UID 已存在 ScriptProperties。
+- 實作部署 v17 後第一次同步，DayPilot 存檔已帶 `prepareItems`：`itemsUpdated=5`，線上 Schedule.items 為：
+  週一 ''、週二「悠遊卡、吉他」、週三「大量水、悠遊卡」、週四／週五／週六「雨傘」、週日 ''（該週末 Open-Meteo 顯示 12/26 起有雨，週六今日降雨機率 100%）。
+
+**GAS 同步（`gas/DayPilotSync.gs`）**
+- 常數：`DP_RAIN_UMBRELLA_POP_ = 40`、`DP_UMBRELLA_ITEM_ = '雨傘'`、預設座標 `25.036`／`121.446`（可用 ScriptProperties `WEATHER_LAT`／`WEATHER_LON` 覆寫）。
+- `dpFetchRainProbabilities_(now)`：`UrlFetchApp.fetch` Open-Meteo `daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=7`，回傳 `{ 'yyyy-MM-dd': number }`（null 不放入）；HTTP 非 200、網路錯誤、JSON 壞掉都 `dpWarn_()`（console.warn，無則 console.log）記一行 warning 並回 `{}`，不丟例外。
+- `dpBuildDesired_(save, now, rainProbabilities)`：
+  - 在每天通過既有過濾規則的任務迴圈中收集 `prepareItems`（`dpNormalizePrepareItems_`：非陣列或含非字串元素→[]；字串 trim、略過空字串；舊存檔缺 key→[]）。
+  - `dpPrepareEntryOrder_` 排序：有時間者依 `HH:mm` 升冪（同時間維持原順序），無時間者接在後維持原順序；依序展開、去重保留第一次，以「、」串接。
+  - `dpNextOccurrenceDate_(week, wd)`：該 weekday 從今天起算下一次出現日（今天含在內；今天之後的日期直接用，已過者 +7 天，例如週五的週一＝下週一）。
+  - 該日期 `pop >= 40` → 末尾加「雨傘」（清單已含「雨傘」不重複）；`<40`／無值／天氣失敗不加。
+  - 回傳 desired 新增 `items: {1..7: 文字}`。
+- `dpApplySchedule_(sheet, scheduleByDay, itemsByDay, stats)`：同時比對／寫入 `periods` 與 `items`；只更新有差異的欄位，設 `@` 文字格式、`=` 開頭以 `codePlainText_` 加單引號；新增空列條件放寬為 periods 或 items 任一非空；`stats.scheduleUpdated`（periods）與 `stats.itemsUpdated`（items）分開統計。`dpSyncEntry_`/`dpSummaryText_` 回傳與顯示 `itemsUpdated`。沒有物品且不下雨 → 寫入空字串（清除舊手動內容）。
+
+**控制網頁（`gas/Index.html`，部署 v17）**
+- 「每週行程」頁的必帶物品從 textarea＋「儲存整週必帶物品」按鈕改為**唯讀顯示**：標籤「必帶物品（DayPilot 自動同步，唯讀）」，內容為 `Schedule.items`（空顯示「無特別攜帶物品」虛線灰框），CSS 新增 `.day-items-readonly`；移除 `updateScheduleItemsWeek` 呼叫與儲存按鈕；頁面提示改「行程與必帶物品由 DayPilot 自動同步（唯讀，每 15 分鐘更新）；降雨機率較高時會自動加上『雨傘』。」後端 `updateScheduleItemsWeek` 依規格保留不動。
+- 線上 HTML 確認含 `day-items-readonly`／新標籤、不含「儲存整週必帶物品」與舊 textarea；GAS 已部署版本 17。
+
+**測試（`tests/daypilot_sync_test.js`）**
+- fake `UrlFetchApp` 新增 Open-Meteo stub（預設 7 天 12/25–12/31 機率 `[10,20,30,40,39,null,0]`，可自訂 weather 物件／weatherHandler 模擬錯誤），fake console 新增 warn。
+- fixture `buildSave()` 補上各任務 `prepareItems`（含重複、跨任務合併、無時間任務、被排除任務的準備物品）。
+- 新增／更新 11 項測試全數 PASS：`testBuildDesired`（items 順序／去重／雨天週一加雨傘、39/null/0 不加、排除任務物品不出現）、`testHelpers`（normalize、下次出現日）、`testApplyDesired`（itemsUpdated=6、舊 items 被清空、冪等）、`testApplyScheduleCreatesMissingWeekday`（items-only 的 weekday 2 也建列）、`testPrepareItemsAndWeatherRules`（URL 參數、WEATHER_LAT/LON 覆寫、40 vs 39 vs 無值、已有雨傘不重複、舊存檔缺 key、壞格式→[]）、`testScheduleItemsOnlyWritesAndEscape`（只寫 items／= 跳脫／清空）、`testWeatherFailureDoesNotFailSync`（網路錯誤、HTTP 503、非 JSON 都只 warning、同步仍成功且不寫雨傘）。
+- Python 101 項全部通過。
+
+**線上驗證**
+- `action=daypilot_sync` 回傳 `itemsUpdated`（第一次 5）；Schedule CSV 顯示上述 items；dispatch workflow 後線上 `board.png` 的左下必帶物品框顯示「必帶物品提醒 雨傘」（`dist/live_check/board_online_v246c_preview.png`）。
+- 注意：GAS trigger 在某次 10:26 執行時天氣抓取疑似瞬時失敗，items 的雨傘曾被清空；手動 sync 後恢復，之後天氣失敗仍會依規格不加雨傘（只記 warning、不影響同步）。
