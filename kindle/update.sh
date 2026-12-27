@@ -36,6 +36,7 @@ HEADER_TMP="/tmp/board_headers.txt"
 BOARD_GUARD_BIN="/mnt/us/bin/board_guard"
 # =====================================================================
 
+SCRIPT_VERSION="v2.7.4-power-exit-2"
 STATE_DIR="/mnt/us/dashboard"
 LOG_FILE="$STATE_DIR/update.log"
 PID_FILE="/tmp/board.pid"
@@ -204,10 +205,14 @@ ui_suppress() {
 }
 
 ui_restore() {
+    local rc_pillow rc_ss rc_home
     lipc-set-prop com.lab126.pillow disableEnablePillow enable >/dev/null 2>&1
+    rc_pillow=$?
     lipc-set-prop com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1
+    rc_ss=$?
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1
-    log "已恢復 Kindle 介面（Pillow enable、preventScreenSaver 0、回首頁）"
+    rc_home=$?
+    log "已恢復 Kindle 介面（Pillow enable rc=$rc_pillow、preventScreenSaver 0 rc=$rc_ss、回首頁 rc=$rc_home）"
 }
 
 exit_board_mode() {
@@ -623,7 +628,7 @@ main() {
 
     mkdir -p "$STATE_DIR" 2>/dev/null
     echo "$$" > "$PID_FILE" 2>/dev/null
-    log "===== update.sh 啟動 (pid $$) ====="
+    log "===== update.sh 啟動 (pid $$，版本 $SCRIPT_VERSION) ====="
     rotate_log
 
     # 先攔截觸控與電源鍵（KUAL 關閉後到看板繪製前的空窗也不讓觸控傳到 framework）
