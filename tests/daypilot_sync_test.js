@@ -669,46 +669,6 @@ function testTriggerInstallRemove() {
 }
 
 
-/* ---------- 5. updateScheduleItemsWeek（只改必帶物品、不動行程） ---------- */
-
-function testUpdateScheduleItemsWeek() {
-  const wb = makeWorkbook();
-  const ctx = makeContext({ sheets: wb.sheets, props: { APP_PIN: '2224' } });
-  const ss = wb.scheduleSheet;
-  const beforePeriods = ss.rows.map((r) => r[1]);
-
-  const res = ctx.updateScheduleItemsWeek('2224', [
-    { weekday: 1, items: '新水壺、課本' },
-    { weekday: 2, items: '' },
-    { weekday: 3, items: '美勞用具' },
-    { weekday: 4, items: '' },
-    { weekday: 5, items: '吉他、鉛筆盒' },
-    { weekday: 6, items: '家族活動野餐墊' },
-    { weekday: 7, items: '教會' }
-  ]);
-  assert.strictEqual(res.ok, true, JSON.stringify(res));
-  assert.strictEqual(ss.rows[1][2], '新水壺、課本');
-  assert.strictEqual(ss.rows[2][2], '');
-  assert.strictEqual(ss.rows[5][2], '吉他、鉛筆盒');
-  // periods（DayPilot 行程）完全不變
-  assert.strictEqual(ss.rows[1][1], beforePeriods[1]);
-  assert.strictEqual(ss.rows[2][1], beforePeriods[2]);
-  assert.strictEqual(ss.rows[4][1], beforePeriods[4]);
-
-  // 缺少的 weekday 6 列且 items 非空 → 自動新增，periods 留空
-  const byWd = {};
-  for (let i = 1; i < ss.rows.length; i++) byWd[Number(ss.rows[i][0])] = ss.rows[i];
-  assert.ok(byWd[6], 'weekday 6 應自動新增');
-  assert.strictEqual(byWd[6][2], '家族活動野餐墊');
-  assert.strictEqual(byWd[6][1] || '', '');
-
-  // 不合法的 weekday / PIN → 回 ok:false
-  const bad = ctx.updateScheduleItemsWeek('2224', [{ weekday: 8, items: 'x' }]);
-  assert.strictEqual(bad.ok, false);
-  const badPin = ctx.updateScheduleItemsWeek('0000', [{ weekday: 1, items: 'x' }]);
-  assert.strictEqual(badPin.ok, false);
-}
-
 /* ---------- 6. 必帶物品 prepareItems 與天氣雨傘規則 ---------- */
 
 function testPrepareItemsAndWeatherRules() {
@@ -965,38 +925,6 @@ function testBoardPreview() {
   assert.strictEqual(calls, 4);
 }
 
-/* ---------- 10. 只改文字（renameTask） ---------- */
-
-function testRenameTask() {
-  const tasksSheet = new FakeSheet('Tasks', [
-    ['id', 'date', 'category', 'task', 'note', 'done'],
-    ['t1', '2026-12-27', '數學', '舊名稱', '備註保留', true],
-    ['t2', 'DAILY', '例行', '另一項', '', false]
-  ]);
-  const ctx = makeContext({ sheets: { Tasks: tasksSheet }, props: { APP_PIN: '2224' } });
-
-  const res = JSON.parse(JSON.stringify(ctx.renameTask('2224', 't1', '  新名稱  ')));
-  assert.strictEqual(res.ok, true, JSON.stringify(res));
-  assert.strictEqual(res.data.task, '新名稱');
-  assert.strictEqual(JSON.stringify(tasksSheet.rows[1]), JSON.stringify(['t1', '2026-12-27', '數學', '新名稱', '備註保留', true]));
-  assert.strictEqual(JSON.stringify(tasksSheet.rows[2]), JSON.stringify(['t2', 'DAILY', '例行', '另一項', '', false]));
-
-  const escaped = JSON.parse(JSON.stringify(ctx.renameTask('2224', 't2', '=SUM(1)')));
-  assert.strictEqual(escaped.ok, true);
-  assert.strictEqual(tasksSheet.rows[2][3], "'=SUM(1)");
-
-  const badPin = JSON.parse(JSON.stringify(ctx.renameTask('0000', 't1', 'x')));
-  assert.strictEqual(badPin.ok, false);
-  assert.strictEqual(badPin.error, 'Unauthorized');
-  const empty = JSON.parse(JSON.stringify(ctx.renameTask('2224', 't1', '   ')));
-  assert.strictEqual(empty.ok, false);
-  const missing = JSON.parse(JSON.stringify(ctx.renameTask('2224', 'nope', 'x')));
-  assert.strictEqual(missing.ok, false);
-  const tooLong = JSON.parse(JSON.stringify(ctx.renameTask('2224', 't1', 'a'.repeat(501))));
-  assert.strictEqual(tooLong.ok, false);
-  assert.strictEqual(tasksSheet.rows[1][3], '新名稱');
-}
-
 /* ---------- 11. DayPilot ToDo 清單（todos） ---------- */
 
 function testDayPilotTodos() {
@@ -1126,14 +1054,12 @@ const tests = [
   testEntrySkipsAndConfig,
   testEntryFetchesAndWrites,
   testTriggerInstallRemove,
-  testUpdateScheduleItemsWeek,
   testPrepareItemsAndWeatherRules,
   testScheduleItemsOnlyWritesAndEscape,
   testWeatherFailureDoesNotFailSync,
   testKindleReportLogRingBuffer,
   testReorderTasks,
   testBoardPreview,
-  testRenameTask,
   testDayPilotTodos,
   testTasksOnlyDayPilotTodos,
   testDailyResetSkipsTodos,

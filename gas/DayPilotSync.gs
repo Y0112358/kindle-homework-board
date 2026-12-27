@@ -748,7 +748,7 @@ function dpApplyDesired_(desired) {
  * Tasks 工作表：只動 id 前綴 dp_ 的列。
  *   - DayPilot 清單裡還在的 → 原地更新（位置不變）
  *   - 已不在清單的（刪除／無法完成／預設任務／上週已完成）→ 清空該列
- *   - 新任務 → 寫進空白列（沿用 addTask 對空白列的判定）
+ *   - 新任務 → 寫進空白列（id 與 task 欄皆空的列）
  */
 function dpApplyTasks_(sheet, desiredTasks, stats) {
   var lastCol = Math.max(sheet.getLastColumn(), 1);

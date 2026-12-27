@@ -987,3 +987,26 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 測試更新 `test_fonts_and_components_shrink_with_row_height` 期望（m56/m48→26、m43→23、m38→21，其餘不變）；Python 101 項全部通過。
 - 預覽 `dist/v275_preview.png`（2 筆待辦）：26px Bold 任務文字與列首愛心、分隔虛線間距正常；待 dispatch workflow 更新線上 `board.png`。
 - README 待辦列版面規則更新：任務基準字型 26 Bold（原 22 放大 2 級 +4px）。
+
+### 8.26 備份與程式碼／檔案清理（2026-12-27 傍晚）
+
+功能已足後先備份再做不影響功能的清理。
+
+**備份（保留在本機 workdir，勿提交）**
+- `C:\Users\askal\kindle_jailbreak_work\backups\Kindle_calendar_backup_20261227_1831.zip`（15.4MB）：目前原始碼工作樹（排除 `.git`、`dist`、舊備份）＋ `LayoutArrangement.pptx` ＋ `kindle_deploy` 實機部署檔（含真實 URL，僅本機）＋ `BACKUP_INFO.txt`（git HEAD、GAS v28）。
+- `C:\Users\askal\kindle_jailbreak_work\backups\Kindle_calendar_git_20261227_1831.bundle`（15.3MB）：完整 git history bundle。
+- `LayoutArrangement.pptx` 另複製一份至 `backups\`。
+
+**清理內容**
+- `gas/Index.html`：移除舊版表單／日期膠囊／舊任務列表（task-item、chips、batch）／舊 sync-bar／舊行程編輯器（sched-*）等已不存在的 CSS 約 137 行，以及未使用的 `formatYMD`；移除未使用 CSS 變數 `--primary-dark`、`--danger-bg`。清理後 CSS class 使用檢查 0 個未匹配，剩餘頁面為 DayPilot ToDo 唯讀清單／每週行程唯讀／LOG 預覽與活動紀錄。
+- `gas/Code.gs`：移除已無呼叫端的舊 RPC 與死碼約 522 行：`addTask`、`updateTask`、`renameTask`、`toggleTask`、`deleteTask`、`updateSchedule`、`updateScheduleWeek`、`updateScheduleItemsWeek`、`codeTaskRank_`、`codeFindFreeTaskRow_`、`codeBackfillMissingIds_`、`CODE_CATEGORIES_` 及空章節註解；保留實際使用中的 `verifyPin`、`getBoardData`、`reorderTasks`、`refreshDayPilot`、`getBoardPreview`、`triggerBoardRender`、CSV／report／status／kindle_log／daypilot_* 端點與相關 helper。
+- `tests/daypilot_sync_test.js`：同步移除 `testUpdateScheduleItemsWeek`、`testRenameTask`；**17 項全部 PASS**。
+- `renderer/render_board.py`：移除 6 個未使用的常數（`FOOTER_BATTERY_OFFSET`、`SCHED_BADGE_TOP`、`SCHED_BADGE_TEXT_Y`、`PROGRESS_BAR_H`、`WEEKDAY_FONT_SIZE`、`EMPTY_TASKS_FONT_SIZE`）；Python **101 項全部 PASS**。
+- `gas/DayPilotSync.gs`：更新一行註解（不再引用已移除的 addTask）。
+- 刪除專案根目錄舊備份：`Kindle_calendar.zip`（33MB）、`Kindle_calendar1.zip`（33MB）、`Kindle_calendar1/`（37MB 舊 snapshot）、`LayoutArrangement.pptx`（已備份至 backup zip／backups 目錄）。
+- 清理 `dist/` 舊測試輸出（僅保留 3 個最新預覽：`todo_tasks_v4.png`、`v275_preview.png`、`live_check/board_online_v275_preview.png`）與 `__pycache__`。
+- README 更新：目錄結構描述、已移除的舊 RPC 說明。
+
+**驗證**
+- `clasp push` → GAS 版本 29 → 更新 deployment；線上 headless 驗證：待辦 2 筆、拖曳把手 2、無新增／編輯控制、LOG 預覽與 18 筆活動紀錄正常、按「重新整理」成功顯示「已從 DayPilot 更新（2 筆待辦）」；線上 HTML 已無 `task-item`／`chip-cat`／`sched-card`／`date-row`／`formatYMD`，保留 `keep-title`／`todo-refresh`／`refreshDayPilot`。
+- 本機 mock 重建後 CDP smoke：拖曳排序呼叫 `reorderTasks`、重新整理呼叫 `refreshDayPilot` 並更新清單皆正常。

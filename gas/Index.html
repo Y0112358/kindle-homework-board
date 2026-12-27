@@ -12,14 +12,12 @@
   <style>
     :root {
       --primary: #2C3E50;
-      --primary-dark: #1d2b38;
       --ink: #1f2933;
       --muted: #64748b;
       --line: #d7dee7;
       --bg: #eef1f5;
       --card: #ffffff;
       --danger: #b91c1c;
-      --danger-bg: #fee2e2;
       --radius: 14px;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -95,22 +93,7 @@
       padding: 14px; margin-bottom: 12px;
       box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
     }
-    .field { display: block; margin-bottom: 12px; }
     .field-label { display: block; font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 5px; }
-    .field input, .field select, .field textarea, .date-input {
-      width: 100%; padding: 10px 12px;
-      border: 1.5px solid var(--line); border-radius: 10px;
-      background: #fff; color: var(--ink);
-      min-height: 44px;
-    }
-    .field textarea { resize: vertical; line-height: 1.45; }
-    .field input:focus, .field select:focus, .field textarea:focus, .date-input:focus {
-      outline: 2px solid var(--primary); border-color: var(--primary);
-    }
-    .date-input:disabled { background: #f1f5f9; color: var(--muted); opacity: .75; }
-    .row-2 { display: flex; gap: 10px; }
-    .row-2 > .field { flex: 0 0 110px; }
-    .row-2 > .field.field-grow { flex: 1 1 auto; min-width: 0; }
 
     .btn {
       display: inline-flex; align-items: center; justify-content: center;
@@ -122,125 +105,18 @@
     .btn:active { transform: scale(.985); }
     .btn:disabled { opacity: .5; cursor: not-allowed; }
     .btn-primary { background: var(--primary); color: #fff; }
-    .btn-dark { background: #111827; color: #fff; }
     .btn-block { display: flex; width: 100%; }
 
-    /* ---------- Quick date pills ---------- */
-    .date-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-    .pill-group { display: flex; gap: 6px; flex-wrap: wrap; }
-    .pill {
-      border: 1.5px solid #cbd5e1; background: #fff; color: #334155;
-      border-radius: 999px; padding: 8px 13px; min-height: 40px;
-      font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap;
-    }
-    .pill.active { background: var(--primary); border-color: var(--primary); color: #fff; }
-    .date-row .date-input { flex: 1 1 150px; min-width: 140px; }
-
-    /* ---------- Task list ---------- */
-    .group-title {
-      display: flex; align-items: center; gap: 8px;
-      margin: 16px 4px 6px; font-size: 13px; font-weight: 800;
-      color: var(--muted); letter-spacing: .04em;
-    }
-    .group-title:first-child { margin-top: 4px; }
-    .group-title.overdue { color: var(--danger); }
-    .group-count {
-      font-size: 12px; font-weight: 700; color: var(--muted);
-      background: #e2e8f0; padding: 1px 8px; border-radius: 999px;
-    }
-    .group-title.overdue .group-count { background: var(--danger-bg); color: var(--danger); }
-
-    .task-item {
-      display: flex; align-items: flex-start; gap: 8px;
-      background: var(--card); border-radius: 12px;
-      padding: 10px 8px 10px 6px; margin-bottom: 8px;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, .07);
-    }
-    .task-item.done { background: #f8fafc; box-shadow: none; }
-    .task-check {
-      flex: 0 0 auto; width: 44px; height: 44px;
-      display: flex; align-items: center; justify-content: center;
-      border: none; background: transparent; padding: 0; cursor: pointer;
-    }
-    .task-check .box {
-      width: 28px; height: 28px; border-radius: 7px;
-      border: 2.5px solid var(--primary); background: #fff;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 19px; font-weight: 900; line-height: 1; color: #fff;
-      transition: background .12s ease;
-    }
-    .task-check[aria-checked="true"] .box { background: var(--primary); }
-    .task-check[aria-checked="true"] .box::after { content: "✓"; }
-    .task-body { flex: 1 1 auto; min-width: 0; padding-top: 2px; }
-    .task-title {
-      font-size: 17px; font-weight: 700; line-height: 1.45;
-      white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
-    }
-    .task-item.done .task-title { color: #94a3b8; text-decoration: line-through; }
-    .task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; }
-    .task-item.done .task-meta { opacity: .65; }
-    .chip {
-      display: inline-block; font-size: 12px; font-weight: 700;
-      padding: 2px 8px; border-radius: 999px;
-      background: #e2e8f0; color: #334155; white-space: nowrap;
-    }
-    .chip-cat { background: #dbe7f3; color: #1e3a5f; }
-    .chip-overdue { background: var(--danger-bg); color: var(--danger); }
-    .task-note { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-    .task-del {
-      flex: 0 0 auto; width: 44px; height: 44px;
-      border: none; background: transparent; color: #94a3b8;
-      font-size: 18px; font-weight: 700; cursor: pointer; border-radius: 10px;
-    }
-    .task-del:active { background: var(--danger-bg); color: var(--danger); }
     .empty {
       text-align: center; color: var(--muted); font-size: 15px;
       padding: 30px 12px; background: var(--card); border-radius: 12px;
       margin-bottom: 8px;
     }
 
-    /* ---------- Sync bar (手動更新看板；固定在底部 Tab 列上方，捲動時始終可見) ---------- */
-    .sync-bar {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      margin-top: 16px;
-      position: sticky; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 10;
-      border: 1.5px solid #cbd5e1;
-      box-shadow: 0 6px 18px rgba(15, 23, 42, .16);
-    }
-    .sync-info { min-width: 0; }
-    .sync-title { font-size: 15px; font-weight: 800; }
-    .sync-meta { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
-    .sync-bar .btn { flex: 0 0 auto; white-space: nowrap; padding: 0 14px; }
-
-    /* ---------- Schedule editor ---------- */
+    /* ---------- Section hint ---------- */
     .section-hint { font-size: 13.5px; color: var(--muted); margin: 2px 4px 12px; }
-    .sched-card {
-      background: var(--card); border-radius: var(--radius);
-      margin-bottom: 10px; overflow: hidden;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
-    }
-    .sched-card summary {
-      list-style: none; cursor: pointer;
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 14px 16px; min-height: 56px;
-    }
-    .sched-card summary::-webkit-details-marker { display: none; }
-    .sched-title-wrap { min-width: 0; }
-    .sched-title { font-size: 17px; font-weight: 800; }
-    .sched-sub {
-      font-size: 12.5px; color: var(--muted); margin-top: 2px;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .chev { flex: 0 0 auto; font-size: 24px; color: var(--muted); transition: transform .15s ease; line-height: 1; }
-    .sched-card[open] .chev { transform: rotate(90deg); }
-    .sched-form { padding: 2px 14px 14px; border-top: 1px solid #edf1f5; }
-    .sched-form .field { margin-top: 12px; }
-    .sched-form .btn { margin-top: 2px; }
 
     /* ---------- Keep-style checklist ---------- */
-    .btn-sm { min-height: 36px; padding: 0 12px; font-size: 13px; border-radius: 999px; }
-    .btn-ghost { background: #fff; border: 1.5px solid #cbd5e1; color: #334155; }
-    .btn-danger { background: var(--danger); color: #fff; }
     .keep-card { padding: 0; overflow: hidden; border-radius: 16px; }
     .keep-head {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -378,12 +254,6 @@
     .day-field { display: block; margin-bottom: 6px; }
     .day-field:last-child { margin-bottom: 0; }
     .day-field .field-label { margin-bottom: 3px; }
-    .day-field textarea {
-      width: 100%; padding: 8px 10px;
-      border: 1.5px solid var(--line); border-radius: 10px;
-      background: #fff; color: var(--ink); font-size: 15px; line-height: 1.45; resize: vertical;
-    }
-    .day-field textarea:focus { outline: 2px solid var(--primary); border-color: var(--primary); }
     .day-schedule-readonly {
       padding: 8px 10px; border: 1.5px dashed #cbd5e1; border-radius: 10px;
       background: #f8fafc;
@@ -400,9 +270,7 @@
     .day-items-readonly.empty {
       border-style: dashed; background: #f8fafc; color: var(--muted); font-weight: 600;
     }
-    .week-actions { margin-top: 12px; }
 
-    /* ---------- Bottom tab bar ---------- */
     /* ---------- Bottom tab bar ---------- */
     .tabbar {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
@@ -592,9 +460,6 @@
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
         if (!m) return null;
         return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-      }
-      function formatYMD(d) {
-        return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
       }
       function formatTWDate(ymd) {
         var d = parseYMD(ymd);

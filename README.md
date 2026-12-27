@@ -52,8 +52,8 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 ```text
 ├── gas/
 │   ├── Setup.gs              # 一鍵建立工作表、樣式、驗證、條件格式、每日重置觸發器
-│   ├── Code.gs               # Web App 後端：PIN 驗證、CRUD API、CSV / report / status 端點、GitHub Dispatch
-│   ├── DayPilotSync.gs       # DayPilot 同步：Firestore 雲端存檔 → 每週行程（Schedule.periods）＋ dp_ 待辦任務
+│   ├── Code.gs               # Web App 後端：PIN 驗證、DayPilot ToDo 查詢／排序／立即同步、CSV／report／status、看板預覽、GitHub Dispatch
+│   ├── DayPilotSync.gs       # DayPilot 同步：Firestore 雲端存檔 → 每週行程／必帶物品（Schedule）＋ ToDo（Tasks.dp_todo_）
 │   ├── Setup.gs              # 選單（初始化、每日重置、立即同步 DayPilot、安裝 DayPilot 每 15 分鐘同步）
 │   ├── Index.html            # 手機優先單頁管理介面（DayPilot ToDo 唯讀清單／每週行程唯讀／LOG 看板預覽與活動紀錄）
 │   ├── appsscript.json       # GAS 資訊清單（V8、台北時區、Web App 執行身分與存取權）
@@ -66,7 +66,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 │   ├── fonts/                # NotoSansTC-Regular / Medium / Bold OTF
 │   └── tests/                # unittest 單元測試（test_render_board.py、test_weather.py）
 ├── tests/
-│   └── daypilot_sync_test.js # DayPilot 同步、reorderTasks 與 LOG 看板預覽的 Node.js 測試
+│   └── daypilot_sync_test.js # DayPilot 同步、ToDo、重新整理、排序與看板預覽的 Node.js 測試
 ├── .github/workflows/
 │   └── kindle-board.yml      # 定時產圖、天氣/狀態抓取、amend + force-push board-assets 分支
 ├── kindle/
@@ -183,11 +183,11 @@ Web App 首頁（輸入 PIN 後）有三個分頁：**待辦事項／每週行�
   - 顯示順序為**未完成在前、已完成在後**（同組依 `Tasks` 工作表列順序；`getBoardData` 穩定分組）。
   - **拖曳排序**（桌機可用 ↑ ↓ 鍵）只調整 `Tasks` 工作表列順序，不改 DayPilot 資料；同步以 `id` 原地更新列，因此顯示順序會保留。
   - **GAS 端新增／刪除目前不可行**：測試服務帳戶對 Firestore 寫入回傳 `403 PERMISSION_DENIED`（目前角色為唯讀）；且 DayPilot App 本地存檔可能覆寫雲端變更。若日後在 Google Cloud IAM 將服務帳戶改為可寫角色（例如 Cloud Datastore User）或合作夥伴提供寫入 API，才可實作由 GAS 直接增減 `todos`。
-  - 原快捷新增列、行內改名表單與 LOG 活動紀錄已移除（活動紀錄移至 LOG 分頁）；`addTask`／`renameTask`／`toggleTask`／`deleteTask`／`updateTask` 端點保留供相容使用。
+  - 原快捷新增列、行內改名表單與 LOG 活動紀錄已移除（活動紀錄移至 LOG 分頁）；舊任務 CRUD 與排程編輯 RPC（`addTask`／`updateTask`／`renameTask`／`toggleTask`／`deleteTask`／`updateSchedule*`）亦已清除，網頁只保留唯讀查詢、`reorderTasks`、`refreshDayPilot` 等實際使用中的 API。
 - **每週行程**（週一～週日、無節次；行程與必帶物品都以 DayPilot 為主、全程唯讀）：
   - 每天的 **行程** 為唯讀顯示（來自 DayPilot 同步的 `Schedule.periods`，標示「DayPilot 自動同步，唯讀」；已完成項目以灰階顯示、無項目符號，長行續行對齊時間後方；無行程時顯示「尚無行程（等待 DayPilot 同步）」）。
   - 每天的 **必帶物品** 也改為唯讀顯示（來自 DayPilot 任務的 `prepareItems`，標示「DayPilot 自動同步，唯讀」；空值顯示「無特別攜帶物品」；今天那列會標示「今天」）。
-    原本的「儲存整週必帶物品」按鈕與 textarea 已移除；`Code.gs` 的 `updateScheduleItemsWeek` 端點保留但不被網頁呼叫，直接在 Sheets 手動改 `items` 會在下次 15 分鐘同步被 DayPilot 覆寫。
+    原本的「儲存整週必帶物品」按鈕、textarea 與 `updateScheduleItemsWeek` 端點已移除；直接在 Sheets 手動改 `items` 會在下次 15 分鐘同步被 DayPilot 覆寫。
 - **LOG**：
   - 上方 **看板預覽** 卡片：切到此分頁時呼叫 `getBoardPreview(pin, force)`，由 GAS 透過 GitHub Contents API 讀取 `board-assets` 分支最新的 `kindle/<16碼>/board.png`，以 base64 回傳後在網頁旋轉 90° 成橫式預覽（不在前端暴露圖檔路徑）。GAS 端快取 5 分鐘；按 **⟳ 重新整理** 會帶 `force=true` 強制重抓。
   - 下方 **Kindle 活動紀錄** 卡片：顯示最近 20 筆 Kindle 回報時間與電量（來自 `getBoardData.kindleLog`，需重新整理頁面更新）。
