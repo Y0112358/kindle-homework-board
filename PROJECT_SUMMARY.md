@@ -951,3 +951,29 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 **已部署到裝置（透過 USB 磁碟）**
 - `D:\dashboard\update.sh`（保留原 BOARD_URL／REPORT_URL，備份 `update.sh.bak_v5`）、`D:\extensions\homework-board\start.sh`／`stop.sh`（備份 `.bak_v5`）、`D:\bin\board_guard`；同步到 `kindle_jailbreak_work\kindle_deploy`。
 - 待使用者在 KUAL 重新按 **Start Homework Board** 換載新腳本後驗證：看板上亂按應完全無反應、按電源鍵退出看板模式回首頁；log 會記錄 `guard: grabbed ...`。若 guard 未抓到觸控／電源裝置，可由 `/mnt/us/dashboard/board_guard.log` 診斷再調整 event 篩選。
+
+### 8.24 v2.7.4 電源鍵退出看板模式（提早醒來判定）、GAS 待辦字型 +2px（2026-12-27 傍晚）
+
+使用者回饋：
+1. 按電源鍵只有電源鍵旁小燈亮、螢幕好像亮一下，但畫面沒變化，沒有退出看板模式。
+2. 「待辦事項」字型增加兩號。
+
+**診斷（裝置 log 與 guard log）**
+- 17:33 重新啟動新腳本後：`board_guard` 抓到 `/dev/input/event0` 觸控 `cyttsp`（grabbed=1），但 `power(found=0 grabbed=0)` — PW1 實機的 `/dev/input/event*` 只有觸控裝置，電源鍵不是 evdev `KEY_POWER` 節點。
+- 使用者按電源鍵時 log 出現多次「非排程喚醒（2~12 秒 < 預計 300 秒），不更新、重新休眠」：電源鍵確實會喚醒裝置，但舊版把提早醒來一律重新休眠，因此不會退出。`/proc/bus/input/devices` 已加入 `update.sh` 開機複製到 `input_devices.txt` 供後續確認。
+
+**電源鍵退出修正（`kindle/update.sh`、`kindle/tools/board_guard.c`）**
+- `board_guard`：觸控事件除丟棄外，建立 `/tmp/board_touch_event`（O_EXCL，一輪只寫一次）；若未來有 evdev 電源鍵（KEY_POWER／KEY_SLEEP／KEY_WAKEUP／KEY_POWER2）仍會獨佔並寫 `/tmp/board_exit_request`。
+- `update.sh`：`sleep_until_schedule` 在 `rtcwake` 前清除 `TOUCH_FLAG`；醒來等 1 秒後：
+  - `EXIT_FLAG` 存在 → 退出看板模式。
+  - 充電／USB 喚醒 → 回待命迴圈。
+  - 比預計早 60 秒以上醒來且非充電：
+    - 有 `TOUCH_FLAG` → 記錄「偵測到觸控喚醒（已由守衛攔截）」，清除後重新休眠，不更新。
+    - 沒有 `TOUCH_FLAG` → 記錄「偵測到電源鍵喚醒」，回傳退出 → `exit_board_mode`（停 guard、關 Wi-Fi、`ui_restore`：Pillow enable＋preventScreenSaver 0＋appmgrd 回首頁、清 flags/PID/wakealarm、結束腳本）。
+  - 正常排程醒來 → 3 秒後下一輪。
+- 啟動／退出／KUAL start/stop 都會清除 `TOUCH_FLAG`、`EXIT_FLAG`；`update.sh` 開機記錄 `/dev/input/event*` 並複製 `/proc/bus/input/devices` 到 `/mnt/us/dashboard/input_devices.txt`。
+- 已重新部署到 `D:\dashboard\update.sh`、`D:\extensions\homework-board\start.sh`／`stop.sh`、`D:\bin\board_guard` 與 `kindle_deploy`；`sh -n` 全部 OK。**需再次到 KUAL 按 Start Homework Board 換載新版**，之後在休眠狀態按電源鍵應退出看板模式回首頁。
+
+**GAS 網頁待辦字型（`gas/Index.html`，GAS 版本 27）**
+- `.keep-title` 字型 `16.5px → 18.5px`（+2px，即「兩號」），其餘標題／提示不變；本機預覽 `dist/todo_tasks_v4.png` 確認列高與版面正常。線上 HTML 已確認 `font-size: 18.5px`。
+- 文件更新：README Kindle 看板操作、除錯與流程（電源鍵以提早醒來判定、觸控喚醒旗標、input_devices.txt）；README 待辦清單樣式無須改（未列 font size）。

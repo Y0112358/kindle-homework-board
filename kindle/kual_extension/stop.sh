@@ -5,6 +5,7 @@
 PID_FILE="/tmp/board.pid"
 GUARD_PID_FILE="/tmp/board_guard.pid"
 EXIT_FLAG="/tmp/board_exit_request"
+TOUCH_FLAG="/tmp/board_touch_event"
 stopped=0
 
 kill_pid() {
@@ -41,7 +42,7 @@ fi
 for p in $(ps 2>/dev/null | awk '/board_guard/ && !/awk/ {print $1}'); do
     kill "$p" 2>/dev/null
 done
-rm -f "$EXIT_FLAG"
+rm -f "$EXIT_FLAG" "$TOUCH_FLAG"
 
 # 終止可能仍卡在 rtcwake 的子程序，並清除喚醒鬧鐘
 for p in $(ps 2>/dev/null | awk '/rtcwake/ && !/awk/ {print $1}'); do

@@ -374,8 +374,8 @@ python renderer/render_board.py
 - 螢幕保護程式：`update.sh` 啟動時會執行
   `lipc-set-prop com.lab126.powerd preventScreenSaver 1`，`stop.sh` 會還原為 0。
 - 輸入守衛：已把靜態 ARM 執行檔 `board_guard` 放到 `/mnt/us/bin/board_guard`（原始碼 `kindle/tools/board_guard.c`）。
-  看板模式期間以 `EVIOCGRAB` 獨佔所有觸控裝置與電源鍵：**畫面上亂按完全無反應**（framework 收不到觸控事件）；
-  **按一下電源鍵**會寫入 `/tmp/board_exit_request`，讓 `update.sh` 結束看板模式、恢復 Pillow／回首頁，之後即可正常操作 Kindle 或再從 KUAL 啟動看板。
+  看板模式期間以 `EVIOCGRAB` 獨佔所有觸控裝置：**畫面上亂按完全無反應**（framework 收不到觸控事件）；有觸控事件時寫 `/tmp/board_touch_event` 供判斷是否為觸控喚醒。
+  PW1 的電源鍵不在 `/dev/input/event*`（實機只有 `event0 cyttsp`），因此**按一下電源鍵喚醒裝置時，`update.sh` 以「提早醒來且非充電、也沒有觸控事件」判定為電源鍵**，結束看板模式、恢復 Pillow／回首頁；若日後有 evdev `KEY_POWER` 裝置，守衛也會直接寫 `/tmp/board_exit_request`。退出後即可正常操作 Kindle 或再從 KUAL 啟動看板。
   本機重新編譯（WSL/Ubuntu + musl.cc 工具鏈）：`arm-linux-musleabi-gcc -O2 -Wall -Wextra -static -no-pie -s -o board_guard board_guard.c`。
 
 ### 複製檔案
@@ -412,23 +412,24 @@ REPORT_URL="<WEB_APP_URL>?action=report&key=<CSV_TOKEN>"
 
 1. 開啟 KUAL → **Homework Board**：
    - **Start Homework Board**：背景啟動 `/mnt/us/dashboard/update.sh`，PID 寫入 `/tmp/board.pid`。
-     腳本啟動後會立即啟動 `board_guard` 攔截觸控與電源鍵、停用 Pillow 狀態列，再等 4 秒（讓 KUAL 關閉）後用 `eips` 顯示快取的
+     腳本啟動後會立即啟動 `board_guard` 攔截觸控、停用 Pillow 狀態列，再等 4 秒（讓 KUAL 關閉）後用 `eips` 顯示快取的
      `/mnt/us/dashboard/board_cur.png`，因此不必等 Wi-Fi 就有畫面；之後 Wi-Fi 連線下載到相同圖片時
      不會重複全刷，內容有變才重繪。
-   - **看板模式操作**：螢幕上隨意觸控完全沒有反應（不會開啟書本或書庫）；**按一下電源鍵**才會退出看板模式、還原 Kindle 介面（回首頁）。
+   - **看板模式操作**：螢幕上隨意觸控完全沒有反應（不會開啟書本或書庫）；**按一下電源鍵**（裝置在休眠中會先喚醒）才會退出看板模式、還原 Kindle 介面（回首頁）。
      退出後可正常操作 Kindle，或從 KUAL 再按 **Start Homework Board**。
    - **Stop Homework Board**（KUAL 選單；需先退出看板模式）：依 PID 終止腳本、結束 `board_guard`、清除喚醒鬧鐘、
      恢復 Pillow／螢幕保護程式並回首頁。
 2. 除錯：`tail -f /mnt/us/dashboard/update.log`；守衛啟動與抓到哪些輸入裝置記錄在 `/mnt/us/dashboard/board_guard.log`；
+   開機時 `/proc/bus/input/devices` 會複製到 `/mnt/us/dashboard/input_devices.txt`；
    目前畫面圖檔快取在 `/mnt/us/dashboard/board_cur.png`；每次下載原始檔保留在 `/mnt/us/dashboard/last_download.bin`。
 3. 每次週期流程：
-   - 守衛以 `EVIOCGRAB` 獨佔含 `ABS_X`／`ABS_MT_POSITION_X` 的觸控裝置（事件直接丟棄，不傳給 Kindle framework）與含 `KEY_POWER` 的電源鍵裝置；
-     電源鍵按下時寫 `/tmp/board_exit_request` 觸發退出，其餘按鍵事件忽略。
+   - 守衛以 `EVIOCGRAB` 獨佔含 `ABS_X`／`ABS_MT_POSITION_X` 的觸控裝置（事件直接丟棄，不傳給 Kindle framework）；任何觸控事件會建立 `/tmp/board_touch_event`。
+     若系統有 evdev 電源鍵（含 `KEY_POWER` 等）也會獨佔並在按下時寫 `/tmp/board_exit_request`。PW1 實機只有觸控 evdev，電源鍵由下方「提早醒來」規則處理。
    - 開 Wi-Fi → 最多等 60 秒取得 IP（期間每 10 秒重送 `wirelessEnable 1`；逾時保留目前畫面）。
    - `curl -sSL --max-time 20 --cacert ... -D headers -o /tmp/board_new.png "$BOARD_URL"`，以回應的 `Date:` 標頭校準時鐘。
    - 驗證檔案 > 5000 bytes 且前 8 bytes 為 PNG 檔頭 → 比對 md5；有變更或每 4 次成功連線才 `eips -c` + `eips -g` 全刷。
    - 以 `gasgauge-info -s` 讀取目前電量，呼叫 `REPORT_URL&bat=XX` 回報 GAS（伺服器時間即看板顯示的 Sync 時間）。
-   - 關閉 Wi-Fi 後，若本輪有顯示看板（下載更新或啟動顯示快取），會**等待 20 秒再 `eips -g` 重新顯示目前看板一次**（等待期間仍會偵測電源鍵退出），覆蓋狀態列更新造成的殘影。
+   - 關閉 Wi-Fi 後，若本輪有顯示看板（下載更新或啟動顯示快取），會**等待 20 秒再 `eips -g` 重新顯示目前看板一次**（等待期間仍會偵測退出請求），覆蓋狀態列更新造成的殘影。
    - 關閉 Wi-Fi，依台灣時間休眠（**每 30 分鐘一次，23:00–05:00 不更新**；喚醒時間對齊 :10 與 :40）：
      | 時段 | 睡眠方式 |
      | :--- | :--- |
@@ -436,7 +437,8 @@ REPORT_URL="<WEB_APP_URL>?action=report&key=<CSV_TOKEN>"
      | 23:00–04:59 | 不更新，睡到隔日 05:10（讓 05:00 的雲端產圖先完成） |
      - 對應 GitHub Actions 在台灣時間 05:00、05:30、…、22:30 產圖，Kindle 於 10 分鐘後（:10/:40）抓圖，避開 raw 快取與產圖延遲。
    - 執行 `rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC"`；醒來後留 1 秒讓守衛處理喚醒事件：有電源鍵退出旗標就退出看板模式；
-     若比預計時間提早超過 60 秒醒來且非充電（非排程喚醒），只記 log 並重新休眠、不連網也不更新；正常排程醒來後等 3 秒進入下一輪。
-   - USB 接電腦或接充電器（`isCharging=1`）時不連網、不休眠，每 5 秒待命（期間觸控仍被攔截、電源鍵仍可退出看板模式）；拔線後恢復。
+     若比預計時間提早超過 60 秒醒來且非充電：有觸控旗標 → 視為觸控喚醒（已攔截），不更新、重新休眠；沒有觸控旗標 → 視為 **電源鍵喚醒 → 退出看板模式、恢復 Kindle 首頁**。
+     正常排程醒來則等 3 秒進入下一輪。
+   - USB 接電腦或接充電器（`isCharging=1`）時不連網、不休眠，每 5 秒待命（期間觸控仍被攔截）；拔線後恢復。
 4. 斷網測試：關閉 Wi-Fi 或填錯 URL 時，log 會記錄逾時／錯誤，畫面維持不變並照常 `rtcwake` 休眠，不會卡死。
    電量回報失敗只寫 log，不影響刷圖與休眠；`board_guard` 找不到或啟動失敗時會寫入警告 log，看板仍會運作但觸控不會被攔截。

@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #define EXIT_FLAG_PATH "/tmp/board_exit_request"
+#define TOUCH_FLAG_PATH "/tmp/board_touch_event"
 #define MAX_DEVICES 16
 #define NAME_LEN 128
 
@@ -51,6 +52,16 @@ static void write_exit_flag(void) {
     int fd = open(EXIT_FLAG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
         const char msg[] = "power\n";
+        ssize_t ignored = write(fd, msg, sizeof(msg) - 1);
+        (void)ignored;
+        close(fd);
+    }
+}
+
+static void mark_touch_event(void) {
+    int fd = open(TOUCH_FLAG_PATH, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd >= 0) {
+        const char msg[] = "touch\n";
         ssize_t ignored = write(fd, msg, sizeof(msg) - 1);
         (void)ignored;
         close(fd);
@@ -193,6 +204,9 @@ int main(void) {
             if (!(pfds[i].revents & POLLIN)) continue;
             struct input_event ev;
             while (read(devs[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                if (devs[i].is_touch) {
+                    mark_touch_event();
+                }
                 if (devs[i].is_power && !exit_requested &&
                     ev.type == EV_KEY && IS_POWER_KEY(ev.code) && ev.value == 1) {
                     exit_requested = 1;

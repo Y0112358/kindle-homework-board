@@ -7,6 +7,7 @@ SCRIPT="/mnt/us/dashboard/update.sh"
 PID_FILE="/tmp/board.pid"
 GUARD_PID_FILE="/tmp/board_guard.pid"
 EXIT_FLAG="/tmp/board_exit_request"
+TOUCH_FLAG="/tmp/board_touch_event"
 LOG_FILE="/mnt/us/dashboard/update.log"
 
 log_start() {
@@ -60,7 +61,7 @@ fi
 for p in $(ps 2>/dev/null | awk '/board_guard/ && !/awk/ {print $1}'); do
     stop_board_guard "$p"
 done
-rm -f "$EXIT_FLAG"
+rm -f "$EXIT_FLAG" "$TOUCH_FLAG"
 
 [ -f /mnt/us/bin/board_guard ] && chmod +x /mnt/us/bin/board_guard 2>/dev/null
 

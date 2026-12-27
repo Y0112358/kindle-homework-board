@@ -42,6 +42,7 @@ PID_FILE="/tmp/board.pid"
 GUARD_PID_FILE="/tmp/board_guard.pid"
 GUARD_LOG="$STATE_DIR/board_guard.log"
 EXIT_FLAG="/tmp/board_exit_request"
+TOUCH_FLAG="/tmp/board_touch_event"
 
 # 由 main() 在啟動時自動解析的系統工具路徑（KUAL 背景程序的 PATH 不含 /usr/sbin）
 EIPS_BIN=""
@@ -161,7 +162,7 @@ stop_board_guard() {
 start_board_guard() {
     local gp latest
     stop_board_guard
-    rm -f "$EXIT_FLAG"
+    rm -f "$EXIT_FLAG" "$TOUCH_FLAG"
     : > "$GUARD_LOG" 2>/dev/null
     if [ -z "$BOARD_GUARD" ] || [ ! -x "$BOARD_GUARD" ]; then
         log "警告：找不到可執行的 board_guard（$BOARD_GUARD_BIN），觸控事件可能仍會被 framework 接收"
@@ -214,7 +215,7 @@ exit_board_mode() {
     stop_board_guard
     wifi_off
     ui_restore
-    rm -f "$EXIT_FLAG" "$PID_FILE" 2>/dev/null
+    rm -f "$EXIT_FLAG" "$TOUCH_FLAG" "$PID_FILE" 2>/dev/null
     ( echo 0 > /sys/class/rtc/rtc1/wakealarm ) 2>/dev/null
     exit 0
 }
@@ -561,6 +562,7 @@ sleep_until_schedule() {
         fi
         ensure_board_guard
         compute_sleep_seconds
+        rm -f "$TOUCH_FLAG"
         sleep_start=$(date +%s 2>/dev/null)
         case "$sleep_start" in ''|*[!0-9]*) sleep_start=0 ;; esac
         rtc_out=$(rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC" 2>&1)
@@ -579,7 +581,7 @@ sleep_until_schedule() {
                 continue
             fi
         fi
-        # 醒來後留 1 秒讓 board_guard 讀取喚醒事件並寫入電源鍵退出旗標
+        # 醒來後留 1 秒讓 board_guard 讀取喚醒事件並寫入退出／觸控旗標
         sleep 1
         if exit_requested; then
             return 1
@@ -592,7 +594,13 @@ sleep_until_schedule() {
         case "$now" in ''|*[!0-9]*) now="$sleep_start" ;; esac
         elapsed=$((now - sleep_start))
         if [ "$elapsed" -lt $((SLEEP_SEC - 60)) ]; then
-            log "非排程喚醒（${elapsed} 秒 < 預計 ${SLEEP_SEC} 秒），不更新、重新休眠"
+            if [ -f "$TOUCH_FLAG" ]; then
+                log "偵測到觸控喚醒（${elapsed} 秒 < 預計 ${SLEEP_SEC} 秒，觸控已由守衛攔截），不更新、重新休眠"
+                rm -f "$TOUCH_FLAG"
+            else
+                log "偵測到電源鍵喚醒（${elapsed} 秒 < 預計 ${SLEEP_SEC} 秒），退出看板模式"
+                return 1
+            fi
             wait_or_exit 2 || return 1
             continue
         fi
@@ -606,7 +614,7 @@ on_signal() {
     wifi_off
     stop_board_guard
     ui_restore
-    rm -f "$EXIT_FLAG" "$PID_FILE" 2>/dev/null
+    rm -f "$EXIT_FLAG" "$TOUCH_FLAG" "$PID_FILE" 2>/dev/null
     exit 0
 }
 
@@ -646,6 +654,12 @@ main() {
         log "gasgauge-info 路徑：$GASGAUGE_BIN"
     else
         log "警告：找不到 gasgauge-info"
+    fi
+
+    # 診斷用：記錄輸入裝置（power 鍵不在 evdev 時可從這裡查）
+    if [ -r /proc/bus/input/devices ]; then
+        cp /proc/bus/input/devices "$STATE_DIR/input_devices.txt" 2>/dev/null
+        log "輸入裝置：$(ls /dev/input/event* 2>/dev/null | tr '\n' ' ')"
     fi
 
     checks_since_refresh=0
