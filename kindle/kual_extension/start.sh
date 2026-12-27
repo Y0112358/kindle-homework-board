@@ -5,6 +5,8 @@
 
 SCRIPT="/mnt/us/dashboard/update.sh"
 PID_FILE="/tmp/board.pid"
+GUARD_PID_FILE="/tmp/board_guard.pid"
+EXIT_FLAG="/tmp/board_exit_request"
 LOG_FILE="/mnt/us/dashboard/update.log"
 
 log_start() {
@@ -18,6 +20,16 @@ stop_existing() {
         log_start "結束殘留的 update.sh（pid $p）"
         kill "$p" 2>/dev/null
         sleep 2
+        kill -9 "$p" 2>/dev/null
+    fi
+}
+
+stop_board_guard() {
+    p="$1"
+    [ -n "$p" ] || return 0
+    if kill -0 "$p" 2>/dev/null; then
+        kill "$p" 2>/dev/null
+        sleep 1
         kill -9 "$p" 2>/dev/null
     fi
 }
@@ -39,6 +51,18 @@ fi
 for p in $(ps 2>/dev/null | awk '/\/mnt\/us\/dashboard\/update\.sh/ && !/awk/ {print $1}'); do
     [ "$p" = "$$" ] || stop_existing "$p"
 done
+
+# 結束殘留的 board_guard（會自動釋放觸控／電源鍵 grab），清除舊的退出旗標
+if [ -f "$GUARD_PID_FILE" ]; then
+    stop_board_guard "$(cat "$GUARD_PID_FILE" 2>/dev/null | tr -d ' \r\n')"
+    rm -f "$GUARD_PID_FILE"
+fi
+for p in $(ps 2>/dev/null | awk '/board_guard/ && !/awk/ {print $1}'); do
+    stop_board_guard "$p"
+done
+rm -f "$EXIT_FLAG"
+
+[ -f /mnt/us/bin/board_guard ] && chmod +x /mnt/us/bin/board_guard 2>/dev/null
 
 mkdir -p /mnt/us/dashboard 2>/dev/null
 

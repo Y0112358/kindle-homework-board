@@ -919,3 +919,35 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 以服務帳戶 token 對 Firestore `save/main` 做 **non-mutating** 寫入權限探測（`documents:commit` 帶過期 `updateTime` precondition，不會真的修改資料），回傳 `403 PERMISSION_DENIED: Missing or insufficient permissions.` → 目前服務帳戶（建議角色 Cloud Datastore Viewer）為唯讀，無法由 GAS 寫入 DayPilot 的 `todos`。
 - 因此本版未加入 GAS 端新增／刪除按鈕（避免寫入失敗或只在 Sheets 改、下次同步被覆寫）。若要在 GAS 增減，需先在 Google Cloud IAM 給服務帳戶可寫角色（例如 Cloud Datastore User），並注意 DayPilot App 若用本地舊狀態覆寫雲端會蓋掉 GAS 修改；較安全是合作夥伴提供寫入 API。已寫入 README。
 - 探測用臨時 endpoint 已從原始碼與 live 部署移除（live 版本 26 確認 HTML 無 `diag_write_perm`／`codeDiagWritePerm_`）。
+
+### 8.23 v2.7.3 Kindle 看板模式攔截觸控（board_guard）；只有電源鍵可退出看板模式（2026-12-27 傍晚）
+
+使用者回報：Kindle 已顯示看板圖片，但在畫面上亂按會進入書本或書庫畫面；應改成觸控無反應、Kindle 睡眠、時間到才更新，只有電源鍵有反應。
+
+**原因**
+- `update.sh` 只用 `eips` 覆蓋畫面，Kindle framework（cvm/awesome/pillow）仍持續執行並接收觸控事件；每次排程醒來（Wi-Fi/下載/20 秒延遲重繪）或充電待命期間、甚至被喚醒時，點畫面就會被 framework 當成操作而開啟書本／書庫。log 也顯示 17:10 後多次提早 `rtcwake` 醒來（非排程喚醒）又完整跑一輪同步。
+
+**輸入守衛（新檔 `kindle/bin/board_guard`、`kindle/tools/board_guard.c`）**
+- 以 musl.cc `arm-linux-musleabi-cross` 靜態編譯（ARM EABI5、static non-PIE、約 38KB）。
+- 自動掃描 `/dev/input/event*`：
+  - 有 `ABS_X` 或 `ABS_MT_POSITION_X` 的觸控裝置 → `EVIOCGRAB` 獨佔開啟，事件讀取後全部丟棄，framework 完全看不到觸控。
+  - 有 `KEY_POWER`／`KEY_SLEEP`／`KEY_WAKEUP`／`KEY_POWER2` 的電源鍵裝置 → `EVIOCGRAB` 獨佔；收到按下事件（value=1）寫入 `/tmp/board_exit_request`，其餘事件忽略。
+  - 啟動/結束時以 stderr 輸出抓到哪些裝置（`/mnt/us/dashboard/board_guard.log`）；收到 SIGTERM/SIGINT 會釋放所有 grab。
+- O_RDONLY grab 失敗時改試 O_RDWR；雖未 grab 仍會輪詢電源鍵（log `OPEN-NO-GRAB`）。
+
+**`kindle/update.sh` 變更**
+- 啟動時解析 `/mnt/us/bin/board_guard`，立即 `start_board_guard`（PID `/tmp/board_guard.pid`，log `board_guard.log`）；之後定期 `ensure_board_guard`，守衛死亡會重啟。
+- 等 `STARTUP_DRAW_DELAY` 後呼叫 `ui_suppress`：`lipc-set-prop com.lab126.pillow disableEnablePillow disable`，再 `eips -g` 畫看板；`ui_restore` 會 enable Pillow、`preventScreenSaver 0`、`appmgrd start app://com.lab126.booklet.home`。
+- 新增 `exit_board_mode`：收到 `/tmp/board_exit_request`（電源鍵）→ 停 guard（釋放 grab）、關 Wi-Fi、恢復 Kindle 介面、清 PID/flag、清 wakealarm、結束腳本。
+- 新增可中斷等待 `wait_or_exit`：Wi-Fi 等待、20 秒延遲重繪、充電待命（改每 5 秒）期間按電源鍵都能盡快退出。
+- 新增 `sleep_until_schedule`：包住 `rtcwake`；醒來後先等 1 秒讓 guard 寫旗標，若電源鍵退出旗標存在即退出看板模式；若是非充電且比預計醒來時間早超過 60 秒（非排程喚醒），只記 log「非排程喚醒…重新休眠」，不連網、不更新、直接重新睡；USB／充電喚醒則回主迴圈待命。
+- `on_signal` 終止時也會停 guard、恢復 Kindle 介面與清除 flag。
+- 更新檔頭與流程說明；`sh -n` 語法檢查 OK。
+
+**KUAL scripts**
+- `start.sh`：啟動前先停舊 `board_guard`（PID 檔＋ps 掃描）、清除 `/tmp/board_exit_request`、對 `/mnt/us/bin/board_guard` chmod +x。
+- `stop.sh`：除了終止 update.sh／rtcwake／清 wakealarm 外，也殺 guard、清退出旗標，並 `disableEnablePillow enable`、`preventScreenSaver 0`、`appmgrd start app://com.lab126.booklet.home` 恢復 UI。
+
+**已部署到裝置（透過 USB 磁碟）**
+- `D:\dashboard\update.sh`（保留原 BOARD_URL／REPORT_URL，備份 `update.sh.bak_v5`）、`D:\extensions\homework-board\start.sh`／`stop.sh`（備份 `.bak_v5`）、`D:\bin\board_guard`；同步到 `kindle_jailbreak_work\kindle_deploy`。
+- 待使用者在 KUAL 重新按 **Start Homework Board** 換載新腳本後驗證：看板上亂按應完全無反應、按電源鍵退出看板模式回首頁；log 會記錄 `guard: grabbed ...`。若 guard 未抓到觸控／電源裝置，可由 `/mnt/us/dashboard/board_guard.log` 診斷再調整 event 篩選。

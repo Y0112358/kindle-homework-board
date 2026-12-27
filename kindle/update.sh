@@ -9,10 +9,13 @@
 #   3. 驗證 PNG 檔頭與大小 → 比對 md5（有變更或每 4 次定期全刷才 eips 刷圖）
 #   4. 透過 GAS Web App 回報當下電量（伺服器時間即看板顯示的 Sync 時間）
 #   5. 關閉 Wi-Fi，依台灣時間計算睡眠秒數後 rtcwake 休眠
+#   6. 看板模式期間由 /mnt/us/bin/board_guard 獨佔觸控與電源鍵（EVIOCGRAB）：
+#      觸控完全無反應；按電源鍵寫入 /tmp/board_exit_request，本腳本結束看板模式並恢復 Kindle 介面
 #
 # 前置假設：
 #   * 已越獄、安裝 KUAL 與 MRPI
 #   * 已置入 ARM (armel) 靜態編譯且支援 TLS 1.2+ 的 curl 於 /mnt/us/bin/curl
+#   * 已置入 ARM 靜態編譯的 board_guard 於 /mnt/us/bin/board_guard（原始碼 kindle/tools/board_guard.c）
 #   * 本檔放置於 /mnt/us/dashboard/update.sh 且可執行（chmod +x）
 #
 # 圖檔直接由看板 GitHub 專案（公開儲存庫）的 board-assets 分支提供，
@@ -30,15 +33,20 @@ CA_BUNDLE="/mnt/us/bin/ca-bundle.crt"   # 現代根憑證包（Kindle 內建憑�
 IMG_TMP="/tmp/board_new.png"
 IMG_CUR="/mnt/us/dashboard/board_cur.png"
 HEADER_TMP="/tmp/board_headers.txt"
+BOARD_GUARD_BIN="/mnt/us/bin/board_guard"
 # =====================================================================
 
 STATE_DIR="/mnt/us/dashboard"
 LOG_FILE="$STATE_DIR/update.log"
 PID_FILE="/tmp/board.pid"
+GUARD_PID_FILE="/tmp/board_guard.pid"
+GUARD_LOG="$STATE_DIR/board_guard.log"
+EXIT_FLAG="/tmp/board_exit_request"
 
 # 由 main() 在啟動時自動解析的系統工具路徑（KUAL 背景程序的 PATH 不含 /usr/sbin）
 EIPS_BIN=""
 GASGAUGE_BIN=""
+BOARD_GUARD=""
 
 # 台灣時區（POSIX TZ 格式：CST-8 = UTC+8，無日光節約）
 TZ_TW="CST-8"
@@ -114,10 +122,110 @@ eips_cmd() {
     "$EIPS_BIN" "$@"
 }
 
+# ===== 看板模式輸入守衛（board_guard）與 UI 恢復 ======================
+
+exit_requested() {
+    [ -f "$EXIT_FLAG" ]
+}
+
+# 等待 N 秒，每秒檢查是否收到退出請求；收到回傳 1
+wait_or_exit() {
+    local remaining
+    remaining="$1"
+    while [ "$remaining" -gt 0 ]; do
+        if exit_requested; then
+            return 1
+        fi
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    return 0
+}
+
+stop_board_guard() {
+    local gp
+    if [ -f "$GUARD_PID_FILE" ]; then
+        gp=$(cat "$GUARD_PID_FILE" 2>/dev/null | tr -d ' \r\n')
+        if [ -n "$gp" ] && kill -0 "$gp" 2>/dev/null; then
+            kill "$gp" 2>/dev/null
+            sleep 1
+            kill -9 "$gp" 2>/dev/null
+        fi
+        rm -f "$GUARD_PID_FILE"
+    fi
+    for gp in $(ps 2>/dev/null | awk '/board_guard/ && !/awk/ {print $1}'); do
+        kill "$gp" 2>/dev/null
+    done
+}
+
+start_board_guard() {
+    local gp latest
+    stop_board_guard
+    rm -f "$EXIT_FLAG"
+    : > "$GUARD_LOG" 2>/dev/null
+    if [ -z "$BOARD_GUARD" ] || [ ! -x "$BOARD_GUARD" ]; then
+        log "警告：找不到可執行的 board_guard（$BOARD_GUARD_BIN），觸控事件可能仍會被 framework 接收"
+        return 1
+    fi
+    "$BOARD_GUARD" >/dev/null 2>>"$GUARD_LOG" &
+    gp=$!
+    echo "$gp" > "$GUARD_PID_FILE" 2>/dev/null
+    sleep 1
+    if kill -0 "$gp" 2>/dev/null; then
+        log "看板輸入守衛已啟動（pid $gp，$BOARD_GUARD）：觸控已攔截、電源鍵可退出看板模式"
+        if [ -s "$GUARD_LOG" ]; then
+            latest=$(tail -n 1 "$GUARD_LOG" 2>/dev/null | tr -d '\r\n')
+            [ -n "$latest" ] && log "守衛：$latest"
+        fi
+        return 0
+    fi
+    log "看板輸入守衛啟動失敗（pid $gp 已結束），請查看 $GUARD_LOG"
+    rm -f "$GUARD_PID_FILE"
+    return 1
+}
+
+ensure_board_guard() {
+    local gp
+    gp=$(cat "$GUARD_PID_FILE" 2>/dev/null | tr -d ' \r\n')
+    if [ -n "$gp" ] && kill -0 "$gp" 2>/dev/null; then
+        return 0
+    fi
+    log "偵測到看板輸入守衛未執行，重新啟動"
+    start_board_guard
+}
+
+ui_suppress() {
+    if lipc-set-prop com.lab126.pillow disableEnablePillow disable >/dev/null 2>&1; then
+        log "已停用 Kindle Pillow 狀態列"
+    else
+        log "警告：無法停用 Pillow（disableEnablePillow 可能不支援）"
+    fi
+}
+
+ui_restore() {
+    lipc-set-prop com.lab126.pillow disableEnablePillow enable >/dev/null 2>&1
+    lipc-set-prop com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1
+    lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1
+    log "已恢復 Kindle 介面（Pillow enable、preventScreenSaver 0、回首頁）"
+}
+
+exit_board_mode() {
+    log "收到電源鍵退出請求：結束看板模式並恢復 Kindle 介面"
+    stop_board_guard
+    wifi_off
+    ui_restore
+    rm -f "$EXIT_FLAG" "$PID_FILE" 2>/dev/null
+    ( echo 0 > /sys/class/rtc/rtc1/wakealarm ) 2>/dev/null
+    exit 0
+}
+
 wait_for_wifi() {
     local waited
     waited=0
     while [ "$waited" -lt "$WIFI_WAIT_SEC" ]; do
+        if exit_requested; then
+            return 2
+        fi
         if wifi_connected; then
             return 0
         fi
@@ -298,7 +406,9 @@ redraw_board_after_status_settle() {
         return 0
     fi
     log "等待 ${POST_DRAW_REDRAW_DELAY} 秒後重新顯示看板（覆蓋狀態列黑條）"
-    sleep "$POST_DRAW_REDRAW_DELAY"
+    if ! wait_or_exit "$POST_DRAW_REDRAW_DELAY"; then
+        return 1
+    fi
     out=$(eips_cmd -g "$IMG_CUR" 2>&1)
     rc=$?
     if [ "$rc" -eq 0 ]; then
@@ -439,20 +549,81 @@ compute_sleep_seconds() {
 
 # ===== 主迴圈 =========================================================
 
+# 休眠到排程時間；收到電源鍵退出請求回傳 1，正常醒來（含 USB／充電）回傳 0
+sleep_until_schedule() {
+    local rtc_out rtc_rc sleep_start now elapsed
+    while :; do
+        if exit_requested; then
+            return 1
+        fi
+        if is_charging; then
+            return 0
+        fi
+        ensure_board_guard
+        compute_sleep_seconds
+        sleep_start=$(date +%s 2>/dev/null)
+        case "$sleep_start" in ''|*[!0-9]*) sleep_start=0 ;; esac
+        rtc_out=$(rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC" 2>&1)
+        rtc_rc=$?
+        if [ "$rtc_rc" -eq 0 ]; then
+            log "rtcwake 完成，裝置已醒來"
+        else
+            log "rtcwake -d /dev/rtc1 失敗（rc=$rtc_rc）：$rtc_out"
+            rtc_out=$(rtcwake -m mem -s "$SLEEP_SEC" 2>&1)
+            rtc_rc=$?
+            if [ "$rtc_rc" -eq 0 ]; then
+                log "rtcwake（系統預設 RTC）完成，裝置已醒來"
+            else
+                log "rtcwake（系統預設 RTC）失敗（rc=$rtc_rc）：$rtc_out；sleep 5 秒後重試"
+                wait_or_exit 5 || return 1
+                continue
+            fi
+        fi
+        # 醒來後留 1 秒讓 board_guard 讀取喚醒事件並寫入電源鍵退出旗標
+        sleep 1
+        if exit_requested; then
+            return 1
+        fi
+        if is_charging; then
+            log "休眠中被 USB／充電喚醒，回到待命迴圈"
+            return 0
+        fi
+        now=$(date +%s 2>/dev/null)
+        case "$now" in ''|*[!0-9]*) now="$sleep_start" ;; esac
+        elapsed=$((now - sleep_start))
+        if [ "$elapsed" -lt $((SLEEP_SEC - 60)) ]; then
+            log "非排程喚醒（${elapsed} 秒 < 預計 ${SLEEP_SEC} 秒），不更新、重新休眠"
+            wait_or_exit 2 || return 1
+            continue
+        fi
+        log "3 秒後進入下一輪"
+        return 0
+    done
+}
+
 on_signal() {
     log "收到終止訊號，結束看板更新迴圈 (pid $$)"
     wifi_off
-    rm -f "$PID_FILE" 2>/dev/null
+    stop_board_guard
+    ui_restore
+    rm -f "$EXIT_FLAG" "$PID_FILE" 2>/dev/null
     exit 0
 }
 
 main() {
-    local rtc_out rtc_rc chg_raw wlan_info
+    local chg_raw wlan_info wifi_rc
 
     mkdir -p "$STATE_DIR" 2>/dev/null
     echo "$$" > "$PID_FILE" 2>/dev/null
     log "===== update.sh 啟動 (pid $$) ====="
     rotate_log
+
+    # 先攔截觸控與電源鍵（KUAL 關閉後到看板繪製前的空窗也不讓觸控傳到 framework）
+    BOARD_GUARD=$(resolve_bin /mnt/us/bin/board_guard /usr/bin/board_guard /usr/sbin/board_guard board_guard) || BOARD_GUARD=""
+    if [ -n "$BOARD_GUARD" ]; then
+        log "board_guard 路徑：$BOARD_GUARD"
+    fi
+    start_board_guard
 
     # 停用螢幕保護程式，避免休眠期間被待機畫面覆蓋
     lipc-set-prop com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1
@@ -482,11 +653,12 @@ main() {
     LAST_CHG_RAW=""
     FORCE_FIRST_DRAW=1
 
-    # 從 KUAL 啟動時，KUAL 關閉後會把畫面重繪回書庫；稍等片刻再直接顯示快取看板，
+    # 從 KUAL 啟動時，KUAL 關閉後會把畫面重繪回書庫；稍等片刻再停用 Pillow 並直接顯示快取看板，
     # 讓使用者不必等 Wi-Fi 下載（之後下載到相同圖片就不必再全刷；不同則會更新）。
+    sleep "$STARTUP_DRAW_DELAY"
+    ui_suppress
     if [ -n "$EIPS_BIN" ] && [ -f "$IMG_CUR" ]; then
         if is_valid_png "$IMG_CUR"; then
-            sleep "$STARTUP_DRAW_DELAY"
             if draw_board_image "$IMG_CUR" "啟動顯示快取"; then
                 FORCE_FIRST_DRAW=0
                 checks_since_refresh=0
@@ -500,6 +672,10 @@ main() {
 
     while :; do
         rotate_log
+        if exit_requested; then
+            exit_board_mode
+        fi
+        ensure_board_guard
 
         # 記錄充電／USB 狀態變化（診斷用）
         chg_raw=$(lipc-get-prop com.lab126.powerd isCharging 2>&1 | tr -d '\r\n')
@@ -514,7 +690,7 @@ main() {
                 CHARGING_IDLE=1
                 log "偵測到 USB／充電連線：暫停更新與休眠（拔除後自動恢復）"
             fi
-            sleep 20
+            wait_or_exit 5 || exit_board_mode
             continue
         fi
         if [ "$CHARGING_IDLE" = "1" ]; then
@@ -523,7 +699,12 @@ main() {
         fi
 
         wifi_on
-        if wait_for_wifi; then
+        wait_for_wifi
+        wifi_rc=$?
+        if [ "$wifi_rc" -eq 2 ] || exit_requested; then
+            exit_board_mode
+        fi
+        if [ "$wifi_rc" -eq 0 ]; then
             log "Wi-Fi 已連線"
             process_download
             report_battery
@@ -532,8 +713,14 @@ main() {
             log "Wi-Fi 連線逾時（等待 ${WIFI_WAIT_SEC} 秒），保留現有畫面；wlan0: ${wlan_info:-無輸出}"
         fi
         wifi_off
+        if exit_requested; then
+            exit_board_mode
+        fi
         # Wi-Fi 狀態變化後等 20 秒再重繪看板，覆蓋 Kindle 狀態列更新造成的左側黑條
         redraw_board_after_status_settle
+        if exit_requested; then
+            exit_board_mode
+        fi
 
         # 更新途中若插上 USB／充電線，就不進入休眠，回到迴圈開頭待命
         if is_charging; then
@@ -541,21 +728,8 @@ main() {
             continue
         fi
 
-        compute_sleep_seconds
-        rtc_out=$(rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC" 2>&1)
-        rtc_rc=$?
-        if [ "$rtc_rc" -eq 0 ]; then
-            log "rtcwake 完成，裝置已醒來，3 秒後進入下一輪"
-        else
-            log "rtcwake -d /dev/rtc1 失敗（rc=$rtc_rc）：$rtc_out"
-            rtc_out=$(rtcwake -m mem -s "$SLEEP_SEC" 2>&1)
-            rtc_rc=$?
-            if [ "$rtc_rc" -eq 0 ]; then
-                log "rtcwake（系統預設 RTC）完成，裝置已醒來，3 秒後進入下一輪"
-            else
-                log "rtcwake（系統預設 RTC）失敗（rc=$rtc_rc）：$rtc_out；sleep 300 秒後重試"
-                sleep 300
-            fi
+        if ! sleep_until_schedule; then
+            exit_board_mode
         fi
         sleep 3
     done
