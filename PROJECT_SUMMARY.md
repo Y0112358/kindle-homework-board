@@ -838,3 +838,23 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - `clasp push --force` → version 21 → `clasp update-deployment <DEPLOYMENT_ID> -V 21`（line 對應 v2.6.0）。
 - 以 headless Chrome 開線上 Web App（PIN 登入、唯讀不修改資料）：分頁列為「☑ 待辦事項／🗓 每週行程／🕘 LOG／⟳ 立即更新看板」；LOG 頁看板預覽成功載入 `data:image/png;base64,...`（naturalWidth 758、naturalHeight 1024、base64 長度 42,226；實際檔案 31 KB；標題顯示取得時間），目前線上 `kindle_log` 為 0 筆（v20 後尚無 Kindle 回報）、`getBoardData` 可見任務為 0 筆。
 - 文件更新：README §6 網頁管理介面、指令碼屬性 `GH_TOKEN`/`GH_REPO`、目錄結構與測試說明。
+
+### 8.19 v2.6.1 待辦事項再簡化：不顯示類別標籤、移除細項設定（2026-12-27 下午）
+
+使用者回饋：
+1. 「待辦事項」顯示不需要顯示類別。
+2. 也不需要點入之後的細項設定，像 Keep 那樣簡單就行。
+
+**GAS 中控台（`gas/Index.html`，GAS 版本 22）**
+- `buildKeepItem` 移除整個 meta 區塊（科目 chip、逾期／日期 chip、備註）：每列只保留 `☰` 拖曳把手、圓角核取方塊、任務文字、`✕` 刪除；快速新增列與 LOG 預覽不變。
+- 移除舊的 `.task-edit` 詳細表單（日期膠囊、日期輸入、科目下拉、備註、textarea、儲存變更／取消）；改為 Keep 式單行改名：點文字變為 `.keep-edit-row`（單一 `input.keep-edit-input` ＋ ✓／✕ 按鈕），Enter／✓ 儲存、Esc／✕ 取消；文字未變直接關閉；空白驗證與 500 字上限沿用。
+- 改名呼叫新後端 `renameTask(pin, id, task)`，不再需要（且不會）修改日期／科目／備註／完成狀態；成功後重新載入清單。
+- 移除未再使用的 `LAST_CATEGORY_KEY`、`CATEGORIES`、`addDays`、`formatShortDate`；CSS 新增 `.keep-edit-row`／`.keep-edit-input`／`.keep-edit-btn`，移除 `.keep-meta` 與 `.task-edit*`。
+- 提示文字更新為「點文字可修改內容；拖曳左側 ☰ 可調整順序；按 ☐ 標記完成。」
+
+**GAS 後端（`gas/Code.gs`）**
+- 新增 `renameTask(pin, id, task)`：ScriptLock 下依 id 找列，只更新 `task` 欄（`@` 純文字格式、`=` 開頭以 `codePlainText_` 跳脫），`date`／`category`／`note`／`done` 完全不動；驗證 PIN、非空、最多 500 字。`updateTask` 保留不變。
+
+**測試與驗證**
+- Node 新增 `testRenameTask`（只改 task、保留其他欄位、`=` 跳脫、PIN／空白／找不到／過長錯誤）；**15 項全部 PASS**。
+- 本機 mock（`dist/keep_tasks_v2.png`、`dist/keep_edit_v2.png`）與 CDP smoke：每列無任何 chip/meta、點文字只出現單行 input 無 select/date/textarea、未改文字直接關閉、改名呼叫 `renameTask(pin, id, 新文字)` 並更新清單、快速新增／勾選／拖曳排序／LOG 預覽皆正常。

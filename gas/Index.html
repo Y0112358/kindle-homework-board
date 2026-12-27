@@ -284,8 +284,6 @@
       white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
     }
     .keep-item.done .keep-title { color: #94a3b8; text-decoration: line-through; }
-    .keep-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
-    .keep-item.done .keep-meta { opacity: .65; }
     .keep-del {
       flex: 0 0 auto; width: 42px; min-height: 48px; align-self: stretch;
       border: none; background: transparent; color: #94a3b8;
@@ -315,13 +313,21 @@
     }
     .keep-add-input::placeholder { color: #94a3b8; }
     .keep-hint { font-size: 12px; color: #94a3b8; margin: 8px 6px 0; line-height: 1.5; }
-    .task-edit { padding: 12px; margin: 8px; border: 1.5px solid var(--primary); }
-    .task-edit .date-row { margin-bottom: 10px; }
-    .task-edit .row-2 { margin-bottom: 0; }
-    .task-edit .row-2 > .field { flex: 0 0 108px; }
-    .task-edit .field { margin-bottom: 10px; }
-    .edit-actions { display: flex; gap: 8px; margin-top: 2px; }
-    .edit-actions .btn { flex: 1 1 auto; }
+    .keep-edit-row { align-items: center; gap: 4px; padding: 6px 6px 6px 12px; }
+    .keep-edit-input {
+      flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 8px 10px;
+      border: 1.5px solid var(--primary); border-radius: 8px;
+      background: #fff; color: var(--ink); font-size: 16.5px; font-weight: 600;
+      line-height: 1.45; outline: none;
+    }
+    .keep-edit-btn {
+      flex: 0 0 auto; width: 40px; height: 44px;
+      border: none; background: transparent; border-radius: 8px;
+      color: #64748b; font-size: 18px; font-weight: 800; cursor: pointer;
+    }
+    .keep-edit-btn.save { color: var(--primary); }
+    .keep-edit-btn:active { background: #f1f5f9; }
+    .keep-edit-btn:disabled { opacity: .5; cursor: not-allowed; }
 
     /* ---------- Weekly schedule read-only agenda list ---------- */
     .day-plan-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -503,7 +509,7 @@
             <input id="keep-add-input" class="keep-add-input" type="text" maxlength="500" placeholder="新增項目" aria-label="新增待辦項目">
           </form>
         </div>
-        <p class="keep-hint">點文字可編輯日期／科目／備註；拖曳左側 ☰ 可調整順序；按 ☐ 標記完成。</p>
+        <p class="keep-hint">點文字可修改內容；拖曳左側 ☰ 可調整順序；按 ☐ 標記完成。</p>
       </section>
 
       <!-- ---------- Tab 2: Weekly schedule ---------- -->
@@ -559,8 +565,6 @@
 
       var PIN_KEY = 'kindle_board_pin_v1';
       var LAST_SYNC_KEY = 'kindle_board_last_sync_v1';
-      var LAST_CATEGORY_KEY = 'kindle_board_last_category_v1';
-      var CATEGORIES = ['國語', '數學', '英語', '自然', '社會', '例行', '其他'];
       var WEEKDAY_NAMES = ['', '週一', '週二', '週三', '週四', '週五', '週六', '週日'];
       var WEEKDAY_CHARS = ['日', '一', '二', '三', '四', '五', '六'];
       var SYNC_COOLDOWN_MS = 30000;
@@ -618,22 +622,11 @@
       function formatYMD(d) {
         return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
       }
-      function addDays(ymd, n) {
-        var d = parseYMD(ymd);
-        if (!d) return ymd;
-        d.setUTCDate(d.getUTCDate() + n);
-        return formatYMD(d);
-      }
       function formatTWDate(ymd) {
         var d = parseYMD(ymd);
         if (!d) return ymd || '';
         return d.getUTCFullYear() + '/' + pad2(d.getUTCMonth() + 1) + '/' + pad2(d.getUTCDate()) +
           ' (' + WEEKDAY_CHARS[d.getUTCDay()] + ')';
-      }
-      function formatShortDate(ymd) {
-        var d = parseYMD(ymd);
-        if (!d) return ymd;
-        return pad2(d.getUTCMonth() + 1) + '/' + pad2(d.getUTCDate()) + ' (' + WEEKDAY_CHARS[d.getUTCDay()] + ')';
       }
       function formatTimestamp(ts) {
         var d = new Date(ts);
@@ -885,35 +878,13 @@
 
         var body = document.createElement('div');
         body.className = 'keep-body';
-        body.title = '點一下編輯';
+        body.title = '點一下修改文字';
         body.addEventListener('click', function () { startEditTask(t.id); });
 
         var title = document.createElement('div');
         title.className = 'keep-title';
         title.textContent = t.task;
         body.appendChild(title);
-
-        var meta = document.createElement('div');
-        meta.className = 'keep-meta';
-        if (t.category) {
-          var cat = document.createElement('span');
-          cat.className = 'chip chip-cat';
-          cat.textContent = t.category;
-          meta.appendChild(cat);
-        }
-        if (t.date !== 'DAILY' && t.date !== state.today) {
-          var dchip = document.createElement('span');
-          dchip.className = 'chip' + (t.overdue ? ' chip-overdue' : '');
-          dchip.textContent = (t.overdue ? '逾期 ' : '') + formatShortDate(t.date);
-          meta.appendChild(dchip);
-        }
-        if (t.note) {
-          var note = document.createElement('span');
-          note.className = 'task-note';
-          note.textContent = t.note;
-          meta.appendChild(note);
-        }
-        if (meta.childNodes.length) body.appendChild(meta);
         item.appendChild(body);
 
         var del = document.createElement('button');
@@ -1031,10 +1002,13 @@
         if (state.busy.reorder) return;
         state.editingId = id;
         renderTasks();
-        var form = els.taskList.querySelector('form.task-edit');
-        if (form) {
-          var ta = form.querySelector('textarea');
-          if (ta) { try { ta.focus(); } catch (e) { /* ignore */ } }
+        var input = els.taskList.querySelector('input.keep-edit-input');
+        if (input) {
+          try {
+            input.focus();
+            var v = input.value;
+            input.setSelectionRange(v.length, v.length);
+          } catch (e) { /* ignore */ }
         }
       }
 
@@ -1043,168 +1017,70 @@
         renderTasks();
       }
 
+      // Keep 式行內改名：只改文字，保留日期／科目／備註／完成狀態
       function buildTaskEditItem(t) {
         var form = document.createElement('form');
-        form.className = 'card task-edit';
+        form.className = 'keep-item keep-edit-row';
         form.autocomplete = 'off';
         form.dataset.id = t.id;
 
-        var tomorrow = state.today ? addDays(state.today, 1) : '';
-        var quick = t.date === 'DAILY' ? 'daily' : (t.date === state.today ? 'today' : (t.date === tomorrow ? 'tomorrow' : 'custom'));
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'keep-edit-input';
+        input.maxLength = 500;
+        input.required = true;
+        input.value = t.task || '';
+        input.setAttribute('aria-label', '編輯項目內容');
+        input.setAttribute('enterkeyhint', 'done');
+        form.appendChild(input);
 
-        var dateRow = document.createElement('div');
-        dateRow.className = 'date-row';
-        var pillGroup = document.createElement('div');
-        pillGroup.className = 'pill-group';
-        var pills = {};
-        [['today', '今天'], ['tomorrow', '明天'], ['daily', '每日例行']].forEach(function (pair) {
-          var btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'pill';
-          btn.textContent = pair[1];
-          pills[pair[0]] = btn;
-          pillGroup.appendChild(btn);
-        });
-        var dateInput = document.createElement('input');
-        dateInput.type = 'date';
-        dateInput.className = 'date-input';
-        dateInput.value = quick === 'daily' ? (state.today || '') : (t.date || state.today || '');
-        dateRow.appendChild(pillGroup);
-        dateRow.appendChild(dateInput);
-        form.appendChild(dateRow);
-
-        var row2 = document.createElement('div');
-        row2.className = 'row-2';
-
-        var catField = document.createElement('label');
-        catField.className = 'field';
-        var catLabel = document.createElement('span');
-        catLabel.className = 'field-label';
-        catLabel.textContent = '科目';
-        var catSelect = document.createElement('select');
-        CATEGORIES.forEach(function (c) {
-          var opt = document.createElement('option');
-          opt.value = c;
-          opt.textContent = c;
-          catSelect.appendChild(opt);
-        });
-        catSelect.value = CATEGORIES.indexOf(t.category) !== -1 ? t.category : '其他';
-        catField.appendChild(catLabel);
-        catField.appendChild(catSelect);
-
-        var noteField = document.createElement('label');
-        noteField.className = 'field field-grow';
-        var noteLabel = document.createElement('span');
-        noteLabel.className = 'field-label';
-        noteLabel.textContent = '備註（選填）';
-        var noteInput = document.createElement('input');
-        noteInput.type = 'text';
-        noteInput.maxLength = 200;
-        noteInput.placeholder = '例如：需簽名、20min';
-        noteInput.value = t.note || '';
-        noteField.appendChild(noteLabel);
-        noteField.appendChild(noteInput);
-
-        row2.appendChild(catField);
-        row2.appendChild(noteField);
-        form.appendChild(row2);
-
-        var textField = document.createElement('label');
-        textField.className = 'field';
-        var textLabel = document.createElement('span');
-        textLabel.className = 'field-label';
-        textLabel.textContent = '任務內容';
-        var textArea = document.createElement('textarea');
-        textArea.rows = 2;
-        textArea.maxLength = 500;
-        textArea.required = true;
-        textArea.value = t.task || '';
-        textField.appendChild(textLabel);
-        textField.appendChild(textArea);
-        form.appendChild(textField);
-
-        var actions = document.createElement('div');
-        actions.className = 'edit-actions';
         var saveBtn = document.createElement('button');
         saveBtn.type = 'submit';
-        saveBtn.className = 'btn btn-primary';
-        saveBtn.textContent = '儲存變更';
+        saveBtn.className = 'keep-edit-btn save';
+        saveBtn.setAttribute('aria-label', '儲存');
+        saveBtn.title = '儲存';
+        saveBtn.textContent = '✓';
+        form.appendChild(saveBtn);
+
         var cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
-        cancelBtn.className = 'btn btn-ghost';
-        cancelBtn.textContent = '取消';
+        cancelBtn.className = 'keep-edit-btn';
+        cancelBtn.setAttribute('aria-label', '取消');
+        cancelBtn.title = '取消';
+        cancelBtn.textContent = '✕';
         cancelBtn.addEventListener('click', cancelEditTask);
-        actions.appendChild(saveBtn);
-        actions.appendChild(cancelBtn);
-        form.appendChild(actions);
+        form.appendChild(cancelBtn);
 
-        function paintQuick() {
-          Object.keys(pills).forEach(function (k) {
-            var on = k === quick;
-            pills[k].classList.toggle('active', on);
-            pills[k].setAttribute('aria-pressed', on ? 'true' : 'false');
-          });
-          dateInput.disabled = quick === 'daily';
-          if (quick === 'daily') {
-            dateInput.value = state.today || '';
-            if (catSelect.value !== '例行') catSelect.value = '例行';
+        form.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            cancelEditTask();
           }
-        }
-        Object.keys(pills).forEach(function (k) {
-          pills[k].addEventListener('click', function () {
-            var wasDaily = quick === 'daily';
-            quick = k;
-            if (k === 'today' && state.today) dateInput.value = state.today;
-            if (k === 'tomorrow' && tomorrow) dateInput.value = tomorrow;
-            if (wasDaily && k !== 'daily' && catSelect.value === '例行') {
-              var last = storageGet(LAST_CATEGORY_KEY);
-              catSelect.value = (last && CATEGORIES.indexOf(last) !== -1 && last !== '例行') ? last : '其他';
-            }
-            paintQuick();
-          });
         });
-        dateInput.addEventListener('change', function () {
-          quick = 'custom';
-          paintQuick();
-        });
-        paintQuick();
 
         form.addEventListener('submit', function (ev) {
           ev.preventDefault();
-          var task = textArea.value.trim();
+          var task = input.value.trim();
           if (!task) {
-            toast('請輸入任務內容', true);
-            try { textArea.focus(); } catch (e) { /* ignore */ }
+            toast('請輸入項目內容', true);
+            try { input.focus(); } catch (e) { /* ignore */ }
             return;
           }
-          var dateValue;
-          if (quick === 'daily') {
-            dateValue = 'DAILY';
-          } else {
-            dateValue = dateInput.value || state.today;
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
-              toast('請選擇有效日期', true);
-              return;
-            }
+          if (task === t.task) {
+            cancelEditTask();
+            return;
           }
-          var payload = {
-            date: dateValue,
-            category: catSelect.value,
-            task: task,
-            note: noteInput.value.trim()
-          };
           saveBtn.disabled = true;
           cancelBtn.disabled = true;
-          saveBtn.textContent = '儲存中…';
-          api('updateTask', t.id, payload).then(function () {
+          input.disabled = true;
+          api('renameTask', t.id, task).then(function () {
             state.editingId = '';
-            if (payload.category !== '例行') storageSet(LAST_CATEGORY_KEY, payload.category);
-            toast('已更新任務');
+            toast('已更新項目');
             return loadBoardData();
           }).catch(function (err) {
             saveBtn.disabled = false;
             cancelBtn.disabled = false;
-            saveBtn.textContent = '儲存變更';
+            input.disabled = false;
             if (!isUnauthorized(err.message)) toast(err.message || '更新失敗', true);
           });
         });

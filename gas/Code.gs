@@ -289,6 +289,43 @@ function updateTask(pin, id, payload) {
 }
 
 /**
+ * 只更新任務文字（Keep 式清單行內改名），保留 date / category / note / done 不變。
+ */
+function renameTask(pin, id, task) {
+  try {
+    assertPin_(pin);
+    id = String(id === null || id === undefined ? '' : id).trim();
+    if (!id) throw new Error('缺少任務 id');
+    var text = String(task === null || task === undefined ? '' : task)
+      .replace(/\r\n?/g, '\n')
+      .trim();
+    if (!text) throw new Error('請輸入任務內容');
+    if (text.length > 500) throw new Error('任務內容過長（最多 500 字）');
+
+    var updated = withScriptLock_(function () {
+      var sheet = getTasksSheet_();
+      var col = codeTasksHeaderColumns_(sheet);
+      var lastRow = sheet.getLastRow();
+      if (lastRow < 2) throw new Error('找不到任務');
+      var ids = sheet.getRange(2, col.id + 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        var rowId = String(ids[i][0] === null || ids[i][0] === undefined ? '' : ids[i][0]).trim();
+        if (rowId === id) {
+          var row = i + 2;
+          sheet.getRange(row, col.task + 1).setNumberFormat('@').setValue(codePlainText_(text));
+          return { id: id, task: text };
+        }
+      }
+      throw new Error('找不到任務（可能已被刪除）');
+    });
+
+    return ok_(updated);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
  * 依 id 切換（或設定）該列的 done 狀態。
  * done 省略時改為反轉目前狀態；有給值時以 boolean 寫入。
  */

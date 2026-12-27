@@ -980,6 +980,38 @@ function testBoardPreview() {
   assert.strictEqual(calls, 4);
 }
 
+/* ---------- 10. 只改文字（renameTask） ---------- */
+
+function testRenameTask() {
+  const tasksSheet = new FakeSheet('Tasks', [
+    ['id', 'date', 'category', 'task', 'note', 'done'],
+    ['t1', '2026-12-27', '數學', '舊名稱', '備註保留', true],
+    ['t2', 'DAILY', '例行', '另一項', '', false]
+  ]);
+  const ctx = makeContext({ sheets: { Tasks: tasksSheet }, props: { APP_PIN: '2224' } });
+
+  const res = JSON.parse(JSON.stringify(ctx.renameTask('2224', 't1', '  新名稱  ')));
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.strictEqual(res.data.task, '新名稱');
+  assert.strictEqual(JSON.stringify(tasksSheet.rows[1]), JSON.stringify(['t1', '2026-12-27', '數學', '新名稱', '備註保留', true]));
+  assert.strictEqual(JSON.stringify(tasksSheet.rows[2]), JSON.stringify(['t2', 'DAILY', '例行', '另一項', '', false]));
+
+  const escaped = JSON.parse(JSON.stringify(ctx.renameTask('2224', 't2', '=SUM(1)')));
+  assert.strictEqual(escaped.ok, true);
+  assert.strictEqual(tasksSheet.rows[2][3], "'=SUM(1)");
+
+  const badPin = JSON.parse(JSON.stringify(ctx.renameTask('0000', 't1', 'x')));
+  assert.strictEqual(badPin.ok, false);
+  assert.strictEqual(badPin.error, 'Unauthorized');
+  const empty = JSON.parse(JSON.stringify(ctx.renameTask('2224', 't1', '   ')));
+  assert.strictEqual(empty.ok, false);
+  const missing = JSON.parse(JSON.stringify(ctx.renameTask('2224', 'nope', 'x')));
+  assert.strictEqual(missing.ok, false);
+  const tooLong = JSON.parse(JSON.stringify(ctx.renameTask('2224', 't1', 'a'.repeat(501))));
+  assert.strictEqual(tooLong.ok, false);
+  assert.strictEqual(tasksSheet.rows[1][3], '新名稱');
+}
+
 /* ---------- 執行 ---------- */
 
 const tests = [
@@ -996,7 +1028,8 @@ const tests = [
   testWeatherFailureDoesNotFailSync,
   testKindleReportLogRingBuffer,
   testReorderTasks,
-  testBoardPreview
+  testBoardPreview,
+  testRenameTask
 ];
 
 let failed = 0;
