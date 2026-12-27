@@ -36,6 +36,7 @@ var CODE_BOARD_PREVIEW_CACHE_TTL_ = 300;
 var CODE_BOARD_PREVIEW_CACHE_MAX_CHARS_ = 90000;
 var CODE_TASKS_SHEET_ = 'Tasks';
 var CODE_SCHEDULE_SHEET_ = 'Schedule';
+var CODE_DAY_PILOT_TODO_ID_PREFIX_ = 'dp_todo_';
 var CODE_CATEGORIES_ = ['國語', '數學', '英語', '自然', '社會', '例行', '其他'];
 
 /* =====================================================================
@@ -98,8 +99,8 @@ function verifyPin(pin) {
 }
 
 /**
- * 回傳今日日期（Asia/Taipei）、所有「未過期或未完成」的 Tasks（含 DAILY）以及 Schedule 全週課表。
- * 排除：未來日期（date > today）、昨日以前且已完成（date < today && done == TRUE）。
+ * 回傳今日日期（Asia/Taipei）、所有 DayPilot ToDo 同步的 Tasks（id 以 dp_todo_ 開頭，含已完成）以及 Schedule 全週課表。
+ * Tasks 只顯示 DayPilot ToDo 資料；Sheets 內其他手動／歷史列不列入（date=DAILY，皆會列出）。
  */
 function getBoardData(pin) {
   try {
@@ -108,14 +109,15 @@ function getBoardData(pin) {
     var todayKey = codeParseDateKey_(today);
     var all = readTasks_();
 
-    // 容錯：若有人在 Google Sheets 手動新增列而沒有 id，自動補上 UUID，
-    // 讓手機端仍可切換／刪除該列。
+    // 容錯：若有人在 Google Sheets 手動新增列而沒有 id，自動補上 UUID（僅供列識別；非 dp_todo_ 不會顯示）。
     codeBackfillMissingIds_(all);
 
-    var tasks = [];
+    var undoneTasks = [];
+    var doneTasks = [];
     for (var i = 0; i < all.length; i++) {
       var t = all[i];
       if (!t.task) continue;
+      if (!codeIsDayPilotTodoId_(t.id)) continue;   // 待辦事項只顯示 DayPilot ToDo 同步列
       var overdue = false;
       if (t.date === 'DAILY') {
         overdue = false;
@@ -125,7 +127,7 @@ function getBoardData(pin) {
         if (key < todayKey && t.done) continue;     // 昨日以前已完成不顯示
         overdue = (key < todayKey) && !t.done;
       }
-      tasks.push({
+      var item = {
         id: t.id,
         date: t.date,
         category: t.category,
@@ -133,10 +135,13 @@ function getBoardData(pin) {
         note: t.note,
         done: t.done,
         overdue: overdue
-      });
+      };
+      if (t.done) doneTasks.push(item);
+      else undoneTasks.push(item);
     }
 
-    // 維持 Sheets 列順序（Keep 式單頁清單可由 reorderTasks 自訂順序）；不在此自動排序。
+    // 未完成在前、已完成在後（同組維持 Sheets 列順序；拖曳排序可由 reorderTasks 自訂）
+    var tasks = undoneTasks.concat(doneTasks);
     return ok_({
       today: today,
       tasks: tasks,
@@ -1195,7 +1200,7 @@ function codeServeCsv_(params) {
 
 /**
  * 將工作表轉成標準 CSV 文字（正確處理引號、逗號、換行；日期轉 YYYY-MM-DD）。
- * Tasks 會略過空白列（核取方塊預設的 FALSE 列）；Schedule 只保留 weekday 1~7（週一～週日）。
+ * Tasks 只輸出 DayPilot ToDo 同步列（id 以 dp_todo_ 開頭）並略過空白列；Schedule 只保留 weekday 1~7（週一～週日）。
  */
 function codeSheetToCsv_(sheet, which) {
   var lastRow = sheet.getLastRow();
@@ -1216,6 +1221,7 @@ function codeSheetToCsv_(sheet, which) {
       var idVal = idCol >= 0 ? String(row[idCol] === null || row[idCol] === undefined ? '' : row[idCol]).trim() : '';
       var taskVal = taskCol >= 0 ? String(row[taskCol] === null || row[taskCol] === undefined ? '' : row[taskCol]).trim() : '';
       if (!idVal && !taskVal) continue;
+      if (!codeIsDayPilotTodoId_(idVal)) continue;
     } else {
       var wd = Number(row[0]);
       if (!(wd >= 1 && wd <= 7) || Math.floor(wd) !== wd) continue;
@@ -1239,6 +1245,10 @@ function codeCsvRow_(row, tz) {
     cells.push(s);
   }
   return cells.join(',');
+}
+
+function codeIsDayPilotTodoId_(id) {
+  return String(id === null || id === undefined ? '' : id).trim().indexOf(CODE_DAY_PILOT_TODO_ID_PREFIX_) === 0;
 }
 
 function readTasks_() {

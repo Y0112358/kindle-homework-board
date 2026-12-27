@@ -278,56 +278,19 @@
     }
     .keep-check[aria-checked="true"] .box { background: var(--primary); border-color: var(--primary); }
     .keep-check[aria-checked="true"] .box::after { content: "✓"; }
+    .keep-check-readonly { cursor: default; }
     .keep-body { flex: 1 1 auto; min-width: 0; padding: 11px 2px 11px 0; cursor: pointer; }
+    .keep-body-readonly { cursor: default; padding-right: 12px; }
     .keep-title {
       font-size: 16.5px; font-weight: 600; line-height: 1.45;
       white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
     }
     .keep-item.done .keep-title { color: #94a3b8; text-decoration: line-through; }
-    .keep-del {
-      flex: 0 0 auto; width: 42px; min-height: 48px; align-self: stretch;
-      border: none; background: transparent; color: #94a3b8;
-      font-size: 16px; font-weight: 700; cursor: pointer; border-radius: 10px;
-    }
-    .keep-del:active { background: var(--danger-bg); color: var(--danger); }
     .keep-empty {
       text-align: center; color: var(--muted); font-size: 14.5px;
       padding: 34px 14px; line-height: 1.6;
     }
-    .keep-add-row {
-      display: flex; align-items: center; gap: 4px;
-      padding: 3px 10px 3px 10px; border-top: 1px solid #edf1f5;
-    }
-    .keep-add-row:focus-within { box-shadow: inset 0 0 0 2px rgba(44, 62, 80, .12); border-radius: 0 0 16px 16px; }
-    .keep-add-btn {
-      flex: 0 0 auto; width: 44px; height: 44px; padding: 0;
-      border: none; background: transparent; color: var(--primary);
-      font-size: 26px; font-weight: 400; line-height: 1;
-      cursor: pointer; border-radius: 50%;
-    }
-    .keep-add-btn:active { background: #eef2f7; }
-    .keep-add-input {
-      flex: 1 1 auto; min-width: 0; min-height: 44px;
-      border: none; outline: none; background: transparent;
-      padding: 10px 4px; font-size: 16px; color: var(--ink);
-    }
-    .keep-add-input::placeholder { color: #94a3b8; }
     .keep-hint { font-size: 12px; color: #94a3b8; margin: 8px 6px 0; line-height: 1.5; }
-    .keep-edit-row { align-items: center; gap: 4px; padding: 6px 6px 6px 12px; }
-    .keep-edit-input {
-      flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 8px 10px;
-      border: 1.5px solid var(--primary); border-radius: 8px;
-      background: #fff; color: var(--ink); font-size: 16.5px; font-weight: 600;
-      line-height: 1.45; outline: none;
-    }
-    .keep-edit-btn {
-      flex: 0 0 auto; width: 40px; height: 44px;
-      border: none; background: transparent; border-radius: 8px;
-      color: #64748b; font-size: 18px; font-weight: 800; cursor: pointer;
-    }
-    .keep-edit-btn.save { color: var(--primary); }
-    .keep-edit-btn:active { background: #f1f5f9; }
-    .keep-edit-btn:disabled { opacity: .5; cursor: not-allowed; }
 
     /* ---------- Weekly schedule read-only agenda list ---------- */
     .day-plan-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -500,16 +463,12 @@
     </header>
 
     <main id="main">
-      <!-- ---------- Tab 1: Keep-style checklist ---------- -->
+      <!-- ---------- Tab 1: DayPilot ToDo checklist（唯讀同步） ---------- -->
       <section id="view-tasks" class="view">
         <div class="card keep-card">
           <div id="task-list" class="keep-list" aria-live="polite"></div>
-          <form id="keep-add-form" class="keep-add-row" autocomplete="off">
-            <button type="submit" class="keep-add-btn" aria-label="新增項目">＋</button>
-            <input id="keep-add-input" class="keep-add-input" type="text" maxlength="500" placeholder="新增項目" aria-label="新增待辦項目">
-          </form>
         </div>
-        <p class="keep-hint">點文字可修改內容；拖曳左側 ☰ 可調整順序；按 ☐ 標記完成。</p>
+        <p class="keep-hint">資料來自 DayPilot ToDo（約 15 分鐘同步）；新增、勾選、刪除請在 DayPilot 操作；拖曳左側 ☰ 可調整顯示順序。</p>
       </section>
 
       <!-- ---------- Tab 2: Weekly schedule ---------- -->
@@ -575,12 +534,11 @@
         tasks: [],
         schedule: [],
         kindleLog: [],
-        editingId: '',
         lastSyncAt: 0,
         syncTimer: null,
         previewLoaded: false,
         previewLoading: false,
-        busy: { add: false, sync: false, reorder: false }
+        busy: { sync: false, reorder: false }
       };
 
       function $(id) { return document.getElementById(id); }
@@ -590,7 +548,6 @@
         pinError: $('pin-error'), pinSubmit: $('pin-submit'),
         app: $('app'), topbarTitle: $('topbar-title'), todayLabel: $('today-label'),
         todoSummary: $('todo-summary'), logoutBtn: $('logout-btn'),
-        keepAddForm: $('keep-add-form'), keepAddInput: $('keep-add-input'),
         taskList: $('task-list'), syncBtn: $('sync-btn'), syncBtnLabel: $('sync-btn-label'),
         kindleLog: $('kindle-log'),
         boardPreviewBox: $('board-preview-box'), boardPreviewSub: $('board-preview-sub'),
@@ -760,9 +717,6 @@
           state.tasks = data.tasks || [];
           state.schedule = data.schedule || [];
           state.kindleLog = data.kindleLog || [];
-          var alive = {};
-          state.tasks.forEach(function (t) { alive[t.id] = true; });
-          if (state.editingId && !alive[state.editingId]) state.editingId = '';
           renderHeader();
           renderTasks();
           renderSchedule();
@@ -787,38 +741,6 @@
         els.todoSummary.textContent = total > 0 ? ('已完成 ' + done + ' / ' + total) : '';
       }
 
-      /* ---------------- Keep-style quick add ---------------- */
-      els.keepAddForm.addEventListener('submit', function (ev) {
-        ev.preventDefault();
-        if (state.busy.add) return;
-
-        var task = els.keepAddInput.value.trim();
-        if (!task) {
-          toast('請輸入項目內容', true);
-          try { els.keepAddInput.focus(); } catch (e) { /* ignore */ }
-          return;
-        }
-
-        var payload = {
-          date: state.today || '',
-          category: '其他',
-          task: task,
-          note: ''
-        };
-
-        state.busy.add = true;
-        api('addTask', payload).then(function () {
-          els.keepAddInput.value = '';
-          toast('已新增項目');
-          return loadBoardData();
-        }).catch(function (err) {
-          if (!isUnauthorized(err.message)) toast(err.message || '新增失敗', true);
-        }).then(function () {
-          state.busy.add = false;
-          try { els.keepAddInput.focus(); } catch (e) { /* ignore */ }
-        });
-      });
-
       /* ---------------- Keep-style checklist ---------------- */
       var dragTaskEl = null;
       var dragPointerId = null;
@@ -838,14 +760,13 @@
         if (!state.tasks.length) {
           var empty = document.createElement('div');
           empty.className = 'keep-empty';
-          empty.textContent = '目前沒有待辦事項\n在下方輸入即可新增';
+          empty.textContent = '目前沒有 DayPilot ToDo 項目\n請在 DayPilot 新增待辦事項';
           list.appendChild(empty);
           return;
         }
 
         state.tasks.forEach(function (t) {
-          if (state.editingId === t.id) list.appendChild(buildTaskEditItem(t));
-          else list.appendChild(buildKeepItem(t));
+          list.appendChild(buildKeepItem(t));
         });
       }
 
@@ -857,29 +778,26 @@
         var drag = document.createElement('button');
         drag.type = 'button';
         drag.className = 'keep-drag';
-        drag.setAttribute('aria-label', '拖曳重新排序：' + t.task);
-        drag.title = '拖曳重新排序（也可用 ↑ ↓ 鍵）';
+        drag.setAttribute('aria-label', '拖曳調整顯示順序：' + t.task);
+        drag.title = '拖曳調整顯示順序（也可用 ↑ ↓ 鍵）';
         drag.textContent = '☰';
         drag.addEventListener('pointerdown', function (ev) { startTaskDrag(ev, t, item, drag); });
         drag.addEventListener('keydown', function (ev) { onTaskDragKey(ev, item); });
         item.appendChild(drag);
 
-        var check = document.createElement('button');
-        check.type = 'button';
-        check.className = 'keep-check';
-        check.setAttribute('role', 'checkbox');
+        // 唯讀狀態顯示：完成狀態由 DayPilot ToDo 同步
+        var check = document.createElement('span');
+        check.className = 'keep-check keep-check-readonly';
+        check.setAttribute('role', 'img');
         check.setAttribute('aria-checked', t.done ? 'true' : 'false');
-        check.setAttribute('aria-label', (t.done ? '標記為未完成：' : '標記為已完成：') + t.task);
-        check.addEventListener('click', function () { onToggleTask(t); });
+        check.setAttribute('aria-label', t.done ? '已完成（請在 DayPilot 取消）' : '未完成（請在 DayPilot 勾選）');
         var box = document.createElement('span');
         box.className = 'box';
         check.appendChild(box);
         item.appendChild(check);
 
         var body = document.createElement('div');
-        body.className = 'keep-body';
-        body.title = '點一下修改文字';
-        body.addEventListener('click', function () { startEditTask(t.id); });
+        body.className = 'keep-body keep-body-readonly';
 
         var title = document.createElement('div');
         title.className = 'keep-title';
@@ -887,20 +805,11 @@
         body.appendChild(title);
         item.appendChild(body);
 
-        var del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'keep-del';
-        del.setAttribute('aria-label', '刪除項目：' + t.task);
-        del.title = '刪除';
-        del.textContent = '✕';
-        del.addEventListener('click', function () { onDeleteTask(t); });
-        item.appendChild(del);
-
         return item;
       }
 
       function startTaskDrag(ev, t, item, handle) {
-        if (state.editingId || state.busy.reorder) return;
+        if (state.busy.reorder) return;
         if (ev.button !== undefined && ev.button !== 0) return;
         ev.preventDefault();
         ev.stopPropagation();
@@ -954,7 +863,7 @@
       }
 
       function onTaskDragKey(ev, item) {
-        if (state.editingId || state.busy.reorder) return;
+        if (state.busy.reorder) return;
         if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
         ev.preventDefault();
         var before = currentDomTaskIds();
@@ -995,133 +904,6 @@
           return loadBoardData();
         }).then(function () {
           state.busy.reorder = false;
-        });
-      }
-
-      function startEditTask(id) {
-        if (state.busy.reorder) return;
-        state.editingId = id;
-        renderTasks();
-        var input = els.taskList.querySelector('input.keep-edit-input');
-        if (input) {
-          try {
-            input.focus();
-            var v = input.value;
-            input.setSelectionRange(v.length, v.length);
-          } catch (e) { /* ignore */ }
-        }
-      }
-
-      function cancelEditTask() {
-        state.editingId = '';
-        renderTasks();
-      }
-
-      // Keep 式行內改名：只改文字，保留日期／科目／備註／完成狀態
-      function buildTaskEditItem(t) {
-        var form = document.createElement('form');
-        form.className = 'keep-item keep-edit-row';
-        form.autocomplete = 'off';
-        form.dataset.id = t.id;
-
-        var input = document.createElement('input');
-        input.type = 'text';
-        input.className = 'keep-edit-input';
-        input.maxLength = 500;
-        input.required = true;
-        input.value = t.task || '';
-        input.setAttribute('aria-label', '編輯項目內容');
-        input.setAttribute('enterkeyhint', 'done');
-        form.appendChild(input);
-
-        var saveBtn = document.createElement('button');
-        saveBtn.type = 'submit';
-        saveBtn.className = 'keep-edit-btn save';
-        saveBtn.setAttribute('aria-label', '儲存');
-        saveBtn.title = '儲存';
-        saveBtn.textContent = '✓';
-        form.appendChild(saveBtn);
-
-        var cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'keep-edit-btn';
-        cancelBtn.setAttribute('aria-label', '取消');
-        cancelBtn.title = '取消';
-        cancelBtn.textContent = '✕';
-        cancelBtn.addEventListener('click', cancelEditTask);
-        form.appendChild(cancelBtn);
-
-        form.addEventListener('keydown', function (ev) {
-          if (ev.key === 'Escape') {
-            ev.preventDefault();
-            cancelEditTask();
-          }
-        });
-
-        form.addEventListener('submit', function (ev) {
-          ev.preventDefault();
-          var task = input.value.trim();
-          if (!task) {
-            toast('請輸入項目內容', true);
-            try { input.focus(); } catch (e) { /* ignore */ }
-            return;
-          }
-          if (task === t.task) {
-            cancelEditTask();
-            return;
-          }
-          saveBtn.disabled = true;
-          cancelBtn.disabled = true;
-          input.disabled = true;
-          api('renameTask', t.id, task).then(function () {
-            state.editingId = '';
-            toast('已更新項目');
-            return loadBoardData();
-          }).catch(function (err) {
-            saveBtn.disabled = false;
-            cancelBtn.disabled = false;
-            input.disabled = false;
-            if (!isUnauthorized(err.message)) toast(err.message || '更新失敗', true);
-          });
-        });
-
-        return form;
-      }
-
-      // Optimistic UI：先切換畫面狀態，再呼叫後端；失敗時還原
-      function onToggleTask(t) {
-        if (t._pending) return;
-        var prevDone = t.done;
-        t._pending = true;
-        t.done = !prevDone;
-        renderHeader();
-        renderTasks();
-        api('toggleTask', t.id, t.done).then(function () {
-          return loadBoardData();
-        }).catch(function (err) {
-          t.done = prevDone;
-          renderHeader();
-          renderTasks();
-          if (!isUnauthorized(err.message)) toast(err.message || '更新失敗', true);
-        }).then(function () {
-          t._pending = false;
-        });
-      }
-
-      function onDeleteTask(t) {
-        if (t._deleting) return;
-        var preview = t.task.length > 30 ? t.task.slice(0, 30) + '…' : t.task;
-        if (!window.confirm('確定要刪除「' + preview + '」嗎？')) return;
-        t._deleting = true;
-        api('deleteTask', t.id).then(function () {
-          state.tasks = state.tasks.filter(function (x) { return x.id !== t.id; });
-          renderHeader();
-          renderTasks();
-          toast('已刪除');
-          return loadBoardData();
-        }).catch(function (err) {
-          t._deleting = false;
-          if (!isUnauthorized(err.message)) toast(err.message || '刪除失敗', true);
         });
       }
 
@@ -1446,7 +1228,6 @@
         var isTasks = tab === 'tasks';
         var isSchedule = tab === 'schedule';
         var isLog = tab === 'log';
-        if (!isTasks && state.editingId) { state.editingId = ''; renderTasks(); }
         els.viewTasks.classList.toggle('hidden', !isTasks);
         els.viewSchedule.classList.toggle('hidden', !isSchedule);
         els.viewLog.classList.toggle('hidden', !isLog);

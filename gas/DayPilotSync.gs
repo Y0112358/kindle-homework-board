@@ -27,14 +27,12 @@
  *     有時間依時間升冪，無時間接在後面維持原順序；去重保留第一次），以「、」串接；
  *     再依 Open-Meteo 當日 precipitation_probability_max >= 40 於末尾加「雨傘」
  *     （天氣抓取失敗或無預報值則不加，不影響同步）。items 只由同步寫入，保留 periods。
- *   - Tasks：本週七天「沒有 scheduledTime」的任務（date = 本週該星期幾的日期），id = 'dp_' + 任務 id；
- *     有 scheduledTime 的行程不加入 Tasks（待辦事項），只顯示在 Schedule.periods。
- *     只更新／清除 dp_ 列，手動新增的列不動。
- *     分類由 subTag 對應：國語文→國語、英文／第二外語→英語、數學、自然、社會；
- *     routine 向度→例行；其餘→其他。note 放提醒時間（HH:mm）。
- *     done：週期任務看 completedLog「本週是否有這支 id」——不可直接信 isCompleted：
- *           DayPilot 新的一週若還沒開啟，存檔裡的 isCompleted 會停在上一週的 true；
- *           單次任務看 isCompleted（並以 completedLog 排除上週以前就完成的）。
+ *   - Tasks（待辦事項）：改為讀取 DayPilot 存檔的 `todos` 陣列（ToDo 功能），不再把任務／行程寫進 Tasks。
+ *     每筆 todo → id = 'dp_todo_' + todo.id、date = 'DAILY'、category = '其他'、task = text、
+ *     note = ''、done = (isDone === true)；全部 todos（含已完成）都會同步，由網頁／看板以刪除線顯示，
+ *     直到使用者在 DayPilot 刪除。舊存檔沒有 todos key → 視為空清單（會清空所有舊 dp_ 列）。
+ *     空白／缺 id／缺 text 的項目略過，重複 id 只取第一筆；只更新／清除 dp_ 列，手動列不動。
+ *     （沒有 scheduledTime 的 mission 只貢獻 prepareItems 到 Schedule.items，不再加入 Tasks。）
  *
  * 執行方式：
  *   - syncDayPilot()    時間驅動觸發器（05:00～22:59 每 15 分鐘；其餘時段直接跳過）
@@ -46,6 +44,7 @@ var DP_PROJECT_ID_ = 'daypilot-608e2';
 var DP_TZ_ = 'Asia/Taipei';
 var DP_SCOPE_ = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit';
 var DP_TASK_ID_PREFIX_ = 'dp_';
+var DP_TODO_ID_PREFIX_ = 'dp_todo_';
 var DP_DONE_PREFIX_ = '✓ ';
 var DP_RAIN_UMBRELLA_POP_ = 40;  // 與 renderer/weather.py RAIN_UMBRELLA_POP 一致
 var DP_UMBRELLA_ITEM_ = '雨傘';
@@ -53,17 +52,6 @@ var DP_DEFAULT_WEATHER_LAT_ = '25.036';
 var DP_DEFAULT_WEATHER_LON_ = '121.446';
 var DP_SYNC_HOUR_START_ = 5;   // 台灣時間 05:00 起同步
 var DP_SYNC_HOUR_END_ = 23;    // 到 22:59 為止（06:00 第一次產圖前已有當天資料）
-
-// DayPilot 子分類 → 看板科目（看板科目固定為 國語／數學／英語／自然／社會／例行／其他）
-var DP_CATEGORY_BY_SUBTAG_ = {
-  '國語文': '國語',
-  '英文': '英語',
-  '第二外語': '英語',
-  '數學': '數學',
-  '自然': '自然',
-  '社會': '社會'
-};
-var DP_ROUTINE_SUBTAGS_ = ['早睡早起', '整理房間', '綜合活動', '其他生活'];
 
 /* =====================================================================
  * 觸發器管理（Setup.gs 的選單與 setupAll 會呼叫）
@@ -420,7 +408,8 @@ function dpShort_(text) {
  * 將 DayPilot 存檔轉成看板要的內容：
  *   { today, weekday, weekDates, schedule: {1..7: 文字}, items: {1..7: 文字},
  *     tasks: [{id,date,category,task,note,done}] }
- * tasks 只含沒有 scheduledTime 的任務；有 scheduledTime 的行程只出現在 schedule（與 items）。
+ * schedule／items 來自 weeklyMissions 的行程與 prepareItems；
+ * tasks 只來自 DayPilot 的 todos（ToDo 功能），不包含任何 mission。
  */
 function dpBuildDesired_(save, now, rainProbabilities) {
   var week = dpWeekInfo_(now);
@@ -435,8 +424,6 @@ function dpBuildDesired_(save, now, rainProbabilities) {
     ? dpFetchRainProbabilities_(now)
     : (rainProbabilities || {});
 
-  var tasks = [];
-  var seen = {};
   var schedule = {};
   var items = {};
 
@@ -479,20 +466,7 @@ function dpBuildDesired_(save, now, rainProbabilities) {
       if (time) lines.push({ time: time, text: (done ? DP_DONE_PREFIX_ : '') + time + ' ' + name, order: i });
       itemEntries.push({ time: time, order: i, items: dpNormalizePrepareItems_(m.prepareItems) });
 
-      // 有 scheduledTime 的任務屬於「行程」，只寫 Schedule.periods／items，不加入 Tasks（待辦事項）
-      if (time) continue;
-
-      var taskId = DP_TASK_ID_PREFIX_ + srcId;
-      if (seen[taskId]) continue;
-      seen[taskId] = true;
-      tasks.push({
-        id: taskId,
-        date: dateStr,
-        category: dpCategoryFor_(m),
-        task: name,
-        note: time,
-        done: done
-      });
+      // 所有 mission（含沒有 scheduledTime 的）都不再寫入 Tasks；待辦事項只來自存檔的 todos
     }
     lines.sort(function (a, b) {
       if (a.time !== b.time) return a.time < b.time ? -1 : 1;
@@ -527,8 +501,41 @@ function dpBuildDesired_(save, now, rainProbabilities) {
     weekDates: week.weekDates,
     schedule: schedule,
     items: items,
-    tasks: tasks
+    tasks: dpBuildTodoTasks_(save)
   };
+}
+
+/**
+ * DayPilot ToDo 清單 → Tasks 列。
+ *   id = dp_todo_<todo.id>、date = DAILY、category = 其他、task = text、note = ''、done = isDone
+ * 保留 todos 陣列順序；略過非物件、缺 id、缺文字與重複 id 的項目。
+ */
+function dpBuildTodoTasks_(save) {
+  var todos = save && Array.isArray(save.todos) ? save.todos : [];
+  var tasks = [];
+  var seen = {};
+  for (var i = 0; i < todos.length; i++) {
+    var td = todos[i];
+    if (!td || typeof td !== 'object') continue;
+    var srcId = String(td.id === null || td.id === undefined ? '' : td.id).trim();
+    if (!srcId) continue;
+    var text = String(td.text === null || td.text === undefined ? '' : td.text)
+      .replace(/\r\n?/g, '\n')
+      .trim();
+    if (!text) continue;
+    var taskId = DP_TODO_ID_PREFIX_ + srcId;
+    if (seen[taskId]) continue;
+    seen[taskId] = true;
+    tasks.push({
+      id: taskId,
+      date: 'DAILY',
+      category: '其他',
+      task: text,
+      note: '',
+      done: td.isDone === true
+    });
+  }
+  return tasks;
 }
 
 /** prepareItems 正規化：非字串陣列或含非字串元素 → []；字串 trim、略過空字串。 */
@@ -702,15 +709,6 @@ function dpCompletedProjectIds_(save) {
     }
   }
   return ids;
-}
-
-/** DayPilot 子分類／向度 → 看板科目（只能是 CODE_CATEGORIES_ 之一） */
-function dpCategoryFor_(m) {
-  var sub = String(m && m.subTag !== null && m.subTag !== undefined ? m.subTag : '').trim();
-  if (sub && DP_CATEGORY_BY_SUBTAG_[sub]) return DP_CATEGORY_BY_SUBTAG_[sub];
-  if (m && m.dimension === 'routine') return '例行';
-  if (sub && DP_ROUTINE_SUBTAGS_.indexOf(sub) !== -1) return '例行';
-  return '其他';
 }
 
 /**

@@ -872,3 +872,33 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 更新 `renderer/tests/test_render_board.py`：`feels_font` 期望 22；`TaskMetrics` 移除膠囊斷言並改驗證各列高 `task_x`；`test_long_task_title_truncated_with_ellipsis` 改用 `lw`；`test_overdue_and_done_rows_formatting`／`test_task_symbols_match_state` 改驗證 SVG 不含科目文字；`test_long_category_capsule_truncated` 改為 `test_category_not_rendered`。**Python 101 項全部通過**。
 - 預覽 `dist/v261_preview.png`（demo 5 筆＋體感 22）：任務列只有列首符號＋任務文字＋右側備註，無「其他」等科目小方框；「體感 14°–21°C」明顯放大且版面不重疊。
 - README 版面規則摘要更新（體感 22、移除科目膠囊／task_x 規則）。
+
+### 8.21 v2.7.1 DayPilot ToDo 成為待辦事項唯一來源（2026-12-27 傍晚）
+
+使用者提供夥伴的 DayPilot ToDo 規格：
+- 存檔 JSON 新增 `"todos": [{"id":"todo_...", "text":"...", "isDone":false, "rewarded":false, "createdAt":"YYYY-MM-DD"}]`、`todoRewardsToday`、`todoRewardDate`；舊存檔沒有 `todos` → 空清單。
+- 建議映射到看板 Tasks：`id = dp_todo_<id>`、`date = DAILY`、`category = 其他`、`task = text`、`note = ''`、`done = isDone`。
+- 需求：GAS 網頁的「待辦事項」改用 DayPilot ToDo 資料。
+
+**DayPilot 同步（`gas/DayPilotSync.gs`）**
+- 新增 `dpBuildTodoTasks_(save)`：讀取 `save.todos`（非陣列／舊存檔 → `[]`）；略過非物件、缺 id、空白 text、重複 id（取第一筆）；`text` trim；保留陣列順序；全部項目（含已完成）都同步成 `{id:'dp_todo_'+id, date:'DAILY', category:'其他', task:text, note:'', done:isDone===true}`（`isDone` 僅嚴格 `true`）。
+- `dpBuildDesired_.tasks` 改為 `dpBuildTodoTasks_(save)`；**所有 mission（含原本沒有 `scheduledTime` 的）都不再寫入 Tasks**，只保留 Schedule.periods 與 Schedule.items（prepareItems）計算。移除已無用的 `dpCategoryFor_`、`DP_CATEGORY_BY_SUBTAG_`、`DP_ROUTINE_SUBTAGS_`。
+- 舊 `dp_` mission 列、DayPilot 已刪除的 todo 列由既有 `dpApplyTasks_` 自動清除；`dp_todo_` 列原地更新（列位置不變），手動列不動。
+- 更新檔案標頭與 `dpBuildDesired_` 註解。
+
+**GAS 中控台（`gas/Code.gs`、`gas/Setup.gs`、`gas/Index.html`，GAS 版本 24）**
+- `getBoardData`：Tasks 只回傳 id 以 `dp_todo_` 開頭的列（含已完成；`date=DAILY` 全部顯示），Sheets 內舊手動／歷史列不再出現在網頁；**未完成在前、已完成在後**（同組維持工作表列順序，拖曳排序有效）。
+- `codeSheetToCsv_`（`action=csv&sheet=tasks`）：只輸出 `dp_todo_` 列，因此 Renderer／Kindle 看板的待辦事項也同步只顯示 DayPilot ToDo，舊手動列不會留在看板。
+- `Setup.gs` `resetDailyTasks`：`dp_todo_` 列不列入每日 DAILY 重設（完成狀態由 DayPilot `isDone` 管理）；一般 DAILY 例行仍每日重置。
+- `Index.html` 待辦事項改為**唯讀 Keep 風格清單**：每列只留 `☰` 拖曳把手（拖曳／↑↓ 可調整工作表列順序，`reorderTasks` 保留）、唯讀核取方塊（`span.keep-check-readonly`，依 done 顯示打勾＋刪除線）、任務文字；移除新增列、✕ 刪除、點擊改名／細項表單與相關 JS（`buildTaskEditItem`、`onToggleTask`、`onDeleteTask` 等）。提示文字：「資料來自 DayPilot ToDo（約 15 分鐘同步）；新增、勾選、刪除請在 DayPilot 操作；拖曳左側 ☰ 可調整顯示順序。」空清單顯示「目前沒有 DayPilot ToDo 項目／請在 DayPilot 新增待辦事項」。
+- 後端 `addTask`／`updateTask`／`renameTask`／`toggleTask`／`deleteTask`／`reorderTasks` 保留（前五個網頁不再呼叫）。
+
+**測試（`tests/daypilot_sync_test.js`）**
+- `buildSave()` 加入 `todos` fixture（未完成、已完成、需 trim、null、缺 id、空白 text、重複 id）；`testBuildDesired` 改驗證 Tasks 只含 3 筆 `dp_todo_todo_*` 對應（DAILY／其他／空 note／done 與順序），mission 不進 Tasks；`testApplyDesired`、`testEntryFetchesAndWrites` 同步更新（inserted 3、res.tasks 3）。
+- 新增 `testDayPilotTodos`（舊存檔／壞格式→空、對應、略過無效、`isDone` 嚴格 bool）、`testTasksOnlyDayPilotTodos`（`getBoardData` 只含 `dp_todo_`、未完成在前；Tasks CSV 只含 `dp_todo_`，排除手動與舊 dp_ mission）、`testDailyResetSkipsTodos`（`dp_todo_` done 不重置、一般 DAILY 仍重置）。**18 項全部 PASS**。
+
+**部署與線上驗證**
+- `clasp push --force` → version 23（加入排序修正）→ version 24 → update-deployment；呼叫 `action=daypilot_sync` 成功（`ok:true, tasks:0, inserted:0, cleared:0`）：目前雲端存檔尚無 `todos` 項目（或為空），因此 Tasks 尚無 `dp_todo_` 列；之後在 DayPilot 新增 ToDo 後，下次 15 分鐘同步或手動 `daypilot_sync` 即會寫入。
+- 線上 `action=csv&sheet=tasks` 目前只回表頭（舊手動列 燒飯洗衣／打掃庭院 已不再輸出至網頁與看板）；線上 GAS 網頁（headless Chrome 登入唯讀驗證）`hasAdd:false`、清單 0 筆、LOG 預覽／活動紀錄（11 筆）正常。
+- 本機預覽 `dist/todo_tasks_v2.png` 與 CDP smoke：唯讀三列（2 未完成、1 已完成刪除線），無新增／刪除／編輯控制、點核取方塊不呼叫 API、拖曳把手呼叫 `reorderTasks` 正常。
+- README 更新：`action=csv` Tasks 只輸出 `dp_todo_`、網頁待辦事項唯讀說明、DayPilot 同步規則表（todos 映射）與注意事項。

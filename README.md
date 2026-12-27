@@ -55,7 +55,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 │   ├── Code.gs               # Web App 後端：PIN 驗證、CRUD API、CSV / report / status 端點、GitHub Dispatch
 │   ├── DayPilotSync.gs       # DayPilot 同步：Firestore 雲端存檔 → 每週行程（Schedule.periods）＋ dp_ 待辦任務
 │   ├── Setup.gs              # 選單（初始化、每日重置、立即同步 DayPilot、安裝 DayPilot 每 15 分鐘同步）
-│   ├── Index.html            # 手機優先單頁管理介面（Keep 式待辦清單／每週行程唯讀／LOG 看板預覽與活動紀錄）
+│   ├── Index.html            # 手機優先單頁管理介面（DayPilot ToDo 唯讀清單／每週行程唯讀／LOG 看板預覽與活動紀錄）
 │   ├── appsscript.json       # GAS 資訊清單（V8、台北時區、Web App 執行身分與存取權）
 │   └── .clasp.json           # clasp 專案綁定（scriptId）
 ├── renderer/
@@ -161,7 +161,7 @@ DayPilot 同步：https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action
 Kindle 活動：  https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=kindle_log&key=<CSV_TOKEN>
 ```
 
-- `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項；DayPilot 同步時為 `HH:mm 任務名稱`，已完成項目前加 `✓ `）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
+- `action=csv`：Tasks 端點只輸出 DayPilot ToDo 同步列（`id` 以 `dp_todo_` 開頭；其他手動／歷史列不輸出）並自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項；DayPilot 同步時為 `HH:mm 任務名稱`，已完成項目前加 `✓ `）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
 - `action=report`：Kindle 更新腳本每次連網時呼叫（`bat` 為 0～100 整數），GAS 寫入
   `KINDLE_BATTERY` 與 `KINDLE_SYNCED_AT_MS`（伺服器時間），成功回傳純文字 `OK`。
 - `action=status`：回傳 JSON `{"ok":true,"battery":88,"syncedAtMs":1798...}`；尚未回報時兩者為 `null`。
@@ -174,12 +174,12 @@ Kindle 活動：  https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action
 
 Web App 首頁（輸入 PIN 後）有三個分頁：**待辦事項／每週行程／LOG**，底部列最右側是深色的 **⟳ 立即更新看板** 按鈕：
 
-- **待辦事項（Google Keep 風格單頁清單）**：
-  - 不再分組（逾期／今天／每日例行／未來），所有未歸檔任務（含未來日期；昨日以前已完成不顯示）以單一卡片清單顯示，順序即 `Tasks` 工作表列順序。
-  - 每列只顯示 **☰ 拖曳把手**（拖曳或桌機 ↑ ↓ 鍵調整順序；放開後呼叫 `reorderTasks` 只搬動指定列，DayPilot `dp_` 列仍由同步以 id 原地更新）、圓角核取方塊（呼叫 `toggleTask`）、任務文字、右側 **✕ 刪除**（呼叫 `deleteTask`）；不顯示科目／日期／備註標籤。
-  - 點文字進入 **Keep 式單行改名**（只有文字輸入框＋✓／✕，不提供日期／科目／備註細項設定；Enter 儲存、Esc 取消，呼叫 `renameTask` 只改 `task` 欄，其餘欄位保留）。既有 `updateTask` 端點保留但網頁不再呼叫。
-  - 卡片底部 **＋ 新增項目**：輸入後按 Enter 或 ＋ 快速新增（呼叫 `addTask`，預設日期今天、科目其他、備註空白）。
-  - 原本的日期膠囊新增表單、批次選取工具列與 **Kindle 活動紀錄** 已移除（活動紀錄移至 LOG 分頁）。
+- **待辦事項（DayPilot ToDo 同步，唯讀 Keep 風格清單）**：
+  - 資料只來自 DayPilot 存檔的 `todos`（ToDo 功能），由 `DayPilotSync.gs` 同步成 `Tasks` 的 `dp_todo_` 列；GAS 網頁與看板 CSV 都只顯示 `dp_todo_` 列（`Tasks` 內舊的手動／歷史列保留在 Sheets 但不顯示）。
+  - 每列顯示 **☰ 拖曳把手**、唯讀圓角核取方塊（完成狀態由 DayPilot `isDone` 決定，已完成顯示打勾＋刪除線）、任務文字；不顯示科目／日期／備註標籤，也沒有新增、改名、勾選、刪除或細項設定（請在 DayPilot 操作，約 15 分鐘同步）。
+  - 顯示順序為**未完成在前、已完成在後**（同組依 `Tasks` 工作表列順序；`getBoardData` 穩定分組）。
+  - **拖曳排序**（桌機可用 ↑ ↓ 鍵）只調整 `Tasks` 工作表列順序，不改 DayPilot 資料；同步以 `id` 原地更新列，因此顯示順序會保留。
+  - 原快捷新增列、行內改名表單與 LOG 活動紀錄已移除（活動紀錄移至 LOG 分頁）；`addTask`／`renameTask`／`toggleTask`／`deleteTask`／`updateTask` 端點保留供相容使用。
 - **每週行程**（週一～週日、無節次；行程與必帶物品都以 DayPilot 為主、全程唯讀）：
   - 每天的 **行程** 為唯讀顯示（來自 DayPilot 同步的 `Schedule.periods`，標示「DayPilot 自動同步，唯讀」；已完成項目以灰階顯示、無項目符號，長行續行對齊時間後方；無行程時顯示「尚無行程（等待 DayPilot 同步）」）。
   - 每天的 **必帶物品** 也改為唯讀顯示（來自 DayPilot 任務的 `prepareItems`，標示「DayPilot 自動同步，唯讀」；空值顯示「無特別攜帶物品」；今天那列會標示「今天」）。
@@ -198,19 +198,18 @@ Web App 首頁（輸入 PIN 後）有三個分頁：**待辦事項／每週行�
 | :--- | :--- | :--- |
 | 每週行程（`Schedule.periods`，顯示在看板右欄「今日行程」下方） | 每個星期幾**有提醒時間 `scheduledTime`** 的任務 | 依時間排序，每行 `HH:mm 任務名稱`；已完成項目前加 `✓ `（看板與網頁以灰階顯示） |
 | 必帶物品（`Schedule.items`，顯示在看板左欄最下方「必帶物品提醒」框） | 每天有上板任務的 `prepareItems` 字串陣列 | 依行程順序（有時間按時間升冪、無時間接在後維持原順序）收集、去重保留第一次、以「、」串接；該星期幾下一次出現日（今天含在內）Open-Meteo `precipitation_probability_max >= 40` 時在末尾加「雨傘」（已含不重複）；只寫 `items` 欄，保留 `periods` 與其他欄位 |
-| 待辦事項（`Tasks`，顯示在看板左欄「待辦事項」下方） | 本週七天**沒有 `scheduledTime`** 的任務（有 `scheduledTime` 的行程只進 `Schedule.periods`／`items`，不再加入 Tasks） | `id = dp_<DayPilot 任務 id>`、`date = 本週該星期幾`、`note = ''`（未計時）、`done` 依 DayPilot 完成紀錄；只更新／清除 `dp_` 列，手動新增的列不動 |
+| 待辦事項（`Tasks`，顯示在 GAS 網頁與看板左欄「待辦事項」下方） | DayPilot ToDo 功能的 `todos` 陣列（`[{id, text, isDone, rewarded, createdAt}]`；舊存檔沒有此 key → 空清單） | `id = dp_todo_<todo.id>`、`date = DAILY`、`category = 其他`、`task = text`、`note = ''`、`done = isDone === true`；保留 todos 陣列順序、同步全部項目（含已完成，前端顯示刪除線）、略過缺 id／空白文字、重複 id 取第一筆；只更新／清除 `dp_` 列，其他列不動；`resetDailyTasks` 不會重設 `dp_todo_` 列的 done |
 
-- 不上板：系統預設任務（`fromPresetId` 有值）、宣佈「無法完成」的任務、上週以前已完成的單次任務、
+- 不上板（指行程與必帶物品的 mission）：系統預設任務（`fromPresetId` 有值）、宣佈「無法完成」的任務、上週以前已完成的單次任務、
   已完成專案的殘留、週數耗盡的週期任務、還沒到開始日（`startDate`）的任務。
-- 分類對應：國語文→國語、英文／第二外語→英語、數學、自然、社會；生活常規向度→例行；其餘→其他。
-- 完成狀態：週期任務看 `completedLog` 本週是否有該任務 id（DayPilot 若還沒開啟本週，`isCompleted`
-  會停在上一週的 `true`，不可直接信）；單次任務看 `isCompleted`。
+- 行程完成狀態（Schedule.periods 的 `✓ ` 前綴）：週期任務看 `completedLog` 本週是否有該任務 id（DayPilot 若還沒開啟本週，`isCompleted`
+  會停在上一週的 `true`，不可直接信）；單次任務看 `isCompleted`。沒有 `scheduledTime` 的 mission 只貢獻 `prepareItems`，不再加入 `Tasks`。
 - 同步只在台灣時間 05:00～22:59 每 15 分鐘執行（`⟳ 立即同步 DayPilot 行程` 可略過時段限制手動執行）；
   讀取失敗時**不會改動**任何工作表，看板維持原內容；結果寫在 `DAY_PILOT_LAST_SYNC_AT`／`DAY_PILOT_LAST_ERROR`。
 - **準備物品（`prepareItems`）規則**：DayPilot 每張任務卡的 `prepareItems` 為字串陣列（已正規化 trim、去重、每項最多 30 字、最多 12 項）；舊存檔沒有此 key 或格式壞掉一律視為 `[]`。只讀任務上的 `prepareItems`（專案已帶入每週實例）。被既有規則排除的任務（預設、無法完成、已完成專案、週數耗盡、未到 startDate、上週以前完成的單次）不會貢獻物品。
 - **雨傘規則**：GAS 同步時抓 Open-Meteo `daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=7`（與 `renderer/weather.py` 相同預設座標 `WEATHER_LAT=25.036`／`WEATHER_LON=121.446`，可用 ScriptProperties 覆寫）；每個 weekday 對應「從今天起算下一次出現日」（今天含在內，例如週五的週一＝下週一，全部落在 7 天預報內）。該日機率 `>= 40` → 末尾加「雨傘」，`< 40`／無值／抓取失敗（HTTP 非 200、網路錯誤、JSON 壞掉）→ 不加雨傘，只記一行 warning，其餘照常同步寫入，不讓同步失敗。抓取失敗會自動重試一次（間隔 400ms）；若兩次都失敗，warning 與時間會寫入指令碼屬性 `DAY_PILOT_LAST_WEATHER_WARN`，可由 `action=daypilot_status` 的 `last_weather_warn` 查看，成功後自動清除。
 - `dpApplySchedule_` 同時更新 `periods`（`scheduleUpdated`）與 `items`（`itemsUpdated`）：只寫這兩欄並設 `@` 文字格式、`=` 開頭加單引號，內容相同就跳過；沒有物品且不下雨時寫入空字串（會清掉舊的手動內容，DayPilot 是唯一來源）。
-- 注意：`dp_` 開頭的待辦任務由 DayPilot 管理，在網頁待辦頁修改或刪除會在下次同步被覆寫；
+- 注意：`dp_todo_` 列由 DayPilot ToDo 管理（網頁為唯讀；拖曳排序只改工作表列順序），直接在 Sheets 改文字或完成狀態會在下次同步被覆寫；
   `Schedule.periods` 與 `Schedule.items` 也都由 DayPilot 同步管理，手動改 Sheets 會在下次同步被覆寫。
 
 ---

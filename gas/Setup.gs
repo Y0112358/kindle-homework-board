@@ -140,7 +140,7 @@ function removeDailyTrigger() {
 
 /**
  * 每日重置（由觸發器呼叫，也可從選單手動執行）：
- *   1. 將所有 date == "DAILY" 的列位，其 done 重設為 FALSE。
+ *   1. 將所有 date == "DAILY" 的列位，其 done 重設為 FALSE（DayPilot ToDo 同步列 dp_todo_ 除外）。
  *   2. （選配）刪除超過 ARCHIVE_AFTER_DAYS 天（預設 14 天）且 done == TRUE 的歷史任務。
  *      DAILY 列不列入封存；設 ARCHIVE_AFTER_DAYS = 0 或 off 可停用。
  */
@@ -188,9 +188,14 @@ function resetDailyTasks() {
         dateStr = String(rawDate === null || rawDate === undefined ? '' : rawDate).trim();
       }
 
+      var idVal = col.id !== undefined
+        ? String(values[i][col.id] === null || values[i][col.id] === undefined ? '' : values[i][col.id]).trim()
+        : '';
+      var isDayPilotTodo = idVal.indexOf('dp_todo_') === 0;
+
       if (/^daily$/i.test(dateStr)) {
-        if (done) rowsToReset.push(rowNum);
-        continue; // DAILY 例行不列入歷史封存
+        if (done && !isDayPilotTodo) rowsToReset.push(rowNum);
+        continue; // DAILY 例行不列入歷史封存；DayPilot ToDo 不重置（完成狀態由 DayPilot 管理）
       }
 
       if (archiveDays > 0 && done) {
