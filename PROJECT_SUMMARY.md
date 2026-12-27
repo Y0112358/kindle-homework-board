@@ -1010,3 +1010,8 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 **驗證**
 - `clasp push` → GAS 版本 29 → 更新 deployment；線上 headless 驗證：待辦 2 筆、拖曳把手 2、無新增／編輯控制、LOG 預覽與 18 筆活動紀錄正常、按「重新整理」成功顯示「已從 DayPilot 更新（2 筆待辦）」；線上 HTML 已無 `task-item`／`chip-cat`／`sched-card`／`date-row`／`formatYMD`，保留 `keep-title`／`todo-refresh`／`refreshDayPilot`。
 - 本機 mock 重建後 CDP smoke：拖曳排序呼叫 `reorderTasks`、重新整理呼叫 `refreshDayPilot` 並更新清單皆正常。
+
+### 8.27 新增 PLAYBOOK.md 專案執行手冊（2026-12-27 晚上）
+
+- 新增 [PLAYBOOK.md](PLAYBOOK.md)：整理一頁總覽、元件命名與資料流、更新時序、核心不變量、從零建置七階段 Playbook、GAS／DayPilotSync／Renderer／GitHub Actions／Kindle 實作細節、測試驗證策略、部署維運 Runbook、踩坑診斷表、下次類似專案重用清單與 Definition of Done。
+- README 新增 PLAYBOOK 連結、目錄結構補上 PLAYBOOK.md、合併重複的 Setup.gs 說明、修正 Node 測試數（11→17）。

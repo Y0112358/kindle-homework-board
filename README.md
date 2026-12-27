@@ -9,6 +9,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 
 規格書：[SPEC.md](SPEC.md)（初版直式）、[SPEC_Layout_kindle.md](SPEC_Layout_kindle.md)（橫式版面 v2，含 `board_template.svg`）。
 完整實作紀錄、遇到的問題與解法、部署現況見 [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md)。
+可重用的執行細節、測試策略、維運 Runbook 與踩坑表見 [PLAYBOOK.md](PLAYBOOK.md)。
 
 ## 元件命名約定
 
@@ -51,10 +52,9 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 
 ```text
 ├── gas/
-│   ├── Setup.gs              # 一鍵建立工作表、樣式、驗證、條件格式、每日重置觸發器
+│   ├── Setup.gs              # 選單、一鍵建立工作表／樣式／驗證、每日重置、DayPilot 同步觸發器管理
 │   ├── Code.gs               # Web App 後端：PIN 驗證、DayPilot ToDo 查詢／排序／立即同步、CSV／report／status、看板預覽、GitHub Dispatch
 │   ├── DayPilotSync.gs       # DayPilot 同步：Firestore 雲端存檔 → 每週行程／必帶物品（Schedule）＋ ToDo（Tasks.dp_todo_）
-│   ├── Setup.gs              # 選單（初始化、每日重置、立即同步 DayPilot、安裝 DayPilot 每 15 分鐘同步）
 │   ├── Index.html            # 手機優先單頁管理介面（DayPilot ToDo 唯讀清單／每週行程唯讀／LOG 看板預覽與活動紀錄）
 │   ├── appsscript.json       # GAS 資訊清單（V8、台北時區、Web App 執行身分與存取權）
 │   └── .clasp.json           # clasp 專案綁定（scriptId）
@@ -74,6 +74,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 │   ├── bin/board_guard       # 靜態 ARM EVIOCGRAB 輸入守衛（觸控吞掉、電源鍵退出看板模式）
 │   ├── tools/board_guard.c   # board_guard 原始碼（musl arm-linux-musleabi 靜態編譯）
 │   └── kual_extension/       # KUAL 啟動選單（config.xml、menu.json、start.sh、stop.sh）
+├── PLAYBOOK.md               # 執行手冊：建置 Playbook、測試策略、維運 Runbook、踩坑表、重用清單
 ├── board_template.svg        # 橫式版面視覺基準範本（1024×758）
 └── SPEC_Layout_kindle.md     # 橫式版面規格書
 ```
@@ -288,7 +289,7 @@ pip install -r renderer/requirements.txt
 # 單元測試（標準庫 unittest，共 101 項）
 python -m unittest discover -s renderer/tests -p "test_*.py" -v
 
-# DayPilot 同步轉換／寫表／prepareItems 與雨傘規則測試（Node.js，共 11 項，不需要 Apps Script 環境）
+# DayPilot 同步轉換／ToDo／重新整理／排序／預覽測試（Node.js，共 17 項，不需要 Apps Script 環境）
 node tests/daypilot_sync_test.js
 
 # 抓天氣 JSON（可選；不給 WEATHER_JSON_PATH 時看板顯示「尚無天氣資料」）
