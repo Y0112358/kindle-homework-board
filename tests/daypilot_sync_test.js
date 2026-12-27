@@ -1083,6 +1083,39 @@ function testDailyResetSkipsTodos() {
   assert.strictEqual(tasksSheet.rows[3][5], false); // 一般 DAILY 例行仍重置
 }
 
+/* ---------- 12. 網頁重新整理（refreshDayPilot） ---------- */
+
+function testRefreshDayPilot() {
+  const wb = makeWorkbook();
+  const ctx = makeContext({
+    sheets: wb.sheets,
+    save: buildSave(),
+    props: {
+      APP_PIN: '2224',
+      DAY_PILOT_SA_KEY: '{"client_email":"x@y","private_key":"-----BEGIN PRIVATE KEY-----\\nk\\n-----END PRIVATE KEY-----\\n"}',
+      DAY_PILOT_UID: 'uid-1'
+    }
+  });
+  const res = JSON.parse(JSON.stringify(ctx.refreshDayPilot('2224')));
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.strictEqual(res.data.tasks, 3);
+  assert.strictEqual(res.data.inserted, 3);
+  assert.ok(res.data.scheduleUpdated > 0);
+  assert.ok(res.data.itemsUpdated > 0);
+  assert.ok(wb.tasksSheet.rows.some((r) => r[0] === 'dp_todo_todo_1'));
+  assert.ok(wb.tasksSheet.rows.some((r) => r[0] === 'dp_todo_todo_2' && r[5] === true));
+  assert.strictEqual(ctx.__fake.fetchCalls.some((c) => /users\/uid-1\/save\/main$/.test(c.url)), true);
+
+  const badPin = JSON.parse(JSON.stringify(ctx.refreshDayPilot('0000')));
+  assert.strictEqual(badPin.ok, false);
+  assert.strictEqual(badPin.error, 'Unauthorized');
+
+  const ctxNo = makeContext({ props: { APP_PIN: '2224' } });
+  const noConfig = JSON.parse(JSON.stringify(ctxNo.refreshDayPilot('2224')));
+  assert.strictEqual(noConfig.ok, false);
+  assert.ok(/DAY_PILOT_SA_KEY/.test(noConfig.error));
+}
+
 /* ---------- 執行 ---------- */
 
 const tests = [
@@ -1103,7 +1136,8 @@ const tests = [
   testRenameTask,
   testDayPilotTodos,
   testTasksOnlyDayPilotTodos,
-  testDailyResetSkipsTodos
+  testDailyResetSkipsTodos,
+  testRefreshDayPilot
 ];
 
 let failed = 0;

@@ -177,8 +177,10 @@ Web App 首頁（輸入 PIN 後）有三個分頁：**待辦事項／每週行�
 - **待辦事項（DayPilot ToDo 同步，唯讀 Keep 風格清單）**：
   - 資料只來自 DayPilot 存檔的 `todos`（ToDo 功能），由 `DayPilotSync.gs` 同步成 `Tasks` 的 `dp_todo_` 列；GAS 網頁與看板 CSV 都只顯示 `dp_todo_` 列（`Tasks` 內舊的手動／歷史列保留在 Sheets 但不顯示）。
   - 每列顯示 **☰ 拖曳把手**、唯讀圓角核取方塊（完成狀態由 DayPilot `isDone` 決定，已完成顯示打勾＋刪除線）、任務文字；不顯示科目／日期／備註標籤，也沒有新增、改名、勾選、刪除或細項設定（請在 DayPilot 操作，約 15 分鐘同步）。
+  - 卡片上方 **⟳ 重新整理** 按鈕：呼叫 `refreshDayPilot(pin)` → `dpSyncEntry_(true)`，立即向 DayPilot 抓取最新存檔並同步 Tasks／Schedule（略過 05:00–22:59 時段限制），成功後重新載入清單。
   - 顯示順序為**未完成在前、已完成在後**（同組依 `Tasks` 工作表列順序；`getBoardData` 穩定分組）。
   - **拖曳排序**（桌機可用 ↑ ↓ 鍵）只調整 `Tasks` 工作表列順序，不改 DayPilot 資料；同步以 `id` 原地更新列，因此顯示順序會保留。
+  - **GAS 端新增／刪除目前不可行**：測試服務帳戶對 Firestore 寫入回傳 `403 PERMISSION_DENIED`（目前角色為唯讀）；且 DayPilot App 本地存檔可能覆寫雲端變更。若日後在 Google Cloud IAM 將服務帳戶改為可寫角色（例如 Cloud Datastore User）或合作夥伴提供寫入 API，才可實作由 GAS 直接增減 `todos`。
   - 原快捷新增列、行內改名表單與 LOG 活動紀錄已移除（活動紀錄移至 LOG 分頁）；`addTask`／`renameTask`／`toggleTask`／`deleteTask`／`updateTask` 端點保留供相容使用。
 - **每週行程**（週一～週日、無節次；行程與必帶物品都以 DayPilot 為主、全程唯讀）：
   - 每天的 **行程** 為唯讀顯示（來自 DayPilot 同步的 `Schedule.periods`，標示「DayPilot 自動同步，唯讀」；已完成項目以灰階顯示、無項目符號，長行續行對齊時間後方；無行程時顯示「尚無行程（等待 DayPilot 同步）」）。

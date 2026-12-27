@@ -99,6 +99,28 @@ function verifyPin(pin) {
 }
 
 /**
+ * GAS 網頁「待辦事項 → ⟳ 重新整理」：立即向 DayPilot 抓取最新存檔（略過 05:00–23:00 時段限制），
+ * 同步 Tasks（todos）與 Schedule 後回傳同步結果統計。
+ */
+function refreshDayPilot(pin) {
+  try {
+    assertPin_(pin);
+    var res;
+    try {
+      res = dpSyncEntry_(true);
+    } catch (err) {
+      var msg = errMessage_(err);
+      try { dpSetLastRun_(false, msg); } catch (e) { /* ignore */ }
+      throw err;
+    }
+    if (!res || res.ok !== true) throw new Error((res && res.error) || 'DayPilot 同步失敗');
+    return ok_(res);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
  * 回傳今日日期（Asia/Taipei）、所有 DayPilot ToDo 同步的 Tasks（id 以 dp_todo_ 開頭，含已完成）以及 Schedule 全週課表。
  * Tasks 只顯示 DayPilot ToDo 資料；Sheets 內其他手動／歷史列不列入（date=DAILY，皆會列出）。
  */

@@ -902,3 +902,20 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 線上 `action=csv&sheet=tasks` 目前只回表頭（舊手動列 燒飯洗衣／打掃庭院 已不再輸出至網頁與看板）；線上 GAS 網頁（headless Chrome 登入唯讀驗證）`hasAdd:false`、清單 0 筆、LOG 預覽／活動紀錄（11 筆）正常。
 - 本機預覽 `dist/todo_tasks_v2.png` 與 CDP smoke：唯讀三列（2 未完成、1 已完成刪除線），無新增／刪除／編輯控制、點核取方塊不呼叫 API、拖曳把手呼叫 `reorderTasks` 正常。
 - README 更新：`action=csv` Tasks 只輸出 `dp_todo_`、網頁待辦事項唯讀說明、DayPilot 同步規則表（todos 映射）與注意事項。
+
+### 8.22 v2.7.2 待辦事項「⟳ 重新整理」即時抓 DayPilot；Firestore 寫入權限探測（2026-12-27 傍晚）
+
+使用者需求：
+1. 「待辦事項」增加「重新整理」，即時抓取 DayPilot 資料。
+2. 試試看能不能在 GAS 端增減待辦事項項目。
+
+**立即重新整理（GAS 版本 26）**
+- `Code.gs` 新增公開 API `refreshDayPilot(pin)`：PIN 驗證後直接呼叫 `dpSyncEntry_(true)`（強制立即同步，略過 05:00–22:59 時段限制），失敗時寫 `dpSetLastRun_(false, msg)` 並回傳標準 `{ok:false,error}`；成功回傳同步統計。
+- `Index.html` 待辦事項卡片上方新增 `.keep-head`（「DayPilot ToDo」標題＋`#todo-refresh`「⟳ 重新整理」按鈕）；點擊時按鈕變「同步中…」並停用，呼叫 `refreshDayPilot`，成功 toast `已從 DayPilot 更新（N 筆待辦）` 並 `loadBoardData()`；失敗 toast 顯示錯誤。提示文字更新加入「按『⟳ 重新整理』可立即抓取」。
+- 測試新增 `testRefreshDayPilot`（成功同步 3 筆 todo 並寫入 Tasks、Schedule/items 更新數、PIN 錯誤、未設定 SA key 錯誤）；**19 項全部 PASS**。本機 CDP smoke 驗證按鈕點擊呼叫 `refreshDayPilot(pin)`、重新載入清單（mock 新增第 4 筆）；截圖 `dist/todo_tasks_v3.png`。
+- 線上驗證：部署 version 26 後，以 headless Chrome 登入實際按「⟳ 重新整理」，toast 顯示「已從 DayPilot 更新（2 筆待辦）」；Tasks CSV 出現 2 筆 `dp_todo_`（date=DAILY、category=其他、note=''、done=FALSE），證實即時抓到 DayPilot 新建立的 2 筆 ToDo；已重新 dispatch workflow 產圖。
+
+**GAS 端增減待辦事項可行性（已探測，目前不可行）**
+- 以服務帳戶 token 對 Firestore `save/main` 做 **non-mutating** 寫入權限探測（`documents:commit` 帶過期 `updateTime` precondition，不會真的修改資料），回傳 `403 PERMISSION_DENIED: Missing or insufficient permissions.` → 目前服務帳戶（建議角色 Cloud Datastore Viewer）為唯讀，無法由 GAS 寫入 DayPilot 的 `todos`。
+- 因此本版未加入 GAS 端新增／刪除按鈕（避免寫入失敗或只在 Sheets 改、下次同步被覆寫）。若要在 GAS 增減，需先在 Google Cloud IAM 給服務帳戶可寫角色（例如 Cloud Datastore User），並注意 DayPilot App 若用本地舊狀態覆寫雲端會蓋掉 GAS 修改；較安全是合作夥伴提供寫入 API。已寫入 README。
+- 探測用臨時 endpoint 已從原始碼與 live 部署移除（live 版本 26 確認 HTML 無 `diag_write_perm`／`codeDiagWritePerm_`）。

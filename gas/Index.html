@@ -242,6 +242,18 @@
     .btn-ghost { background: #fff; border: 1.5px solid #cbd5e1; color: #334155; }
     .btn-danger { background: var(--danger); color: #fff; }
     .keep-card { padding: 0; overflow: hidden; border-radius: 16px; }
+    .keep-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 10px 8px 14px; border-bottom: 1px solid #edf1f5;
+    }
+    .keep-head-title { font-size: 13px; font-weight: 800; color: var(--muted); letter-spacing: .03em; }
+    .todo-refresh-btn {
+      flex: 0 0 auto; min-height: 36px; padding: 0 12px;
+      border: 1.5px solid #cbd5e1; border-radius: 999px; background: #fff;
+      color: #334155; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    .todo-refresh-btn:active { background: #f1f5f9; }
+    .todo-refresh-btn:disabled { opacity: .55; cursor: not-allowed; }
     .keep-list { display: flex; flex-direction: column; }
     .keep-item {
       display: flex; align-items: flex-start; gap: 0;
@@ -466,9 +478,13 @@
       <!-- ---------- Tab 1: DayPilot ToDo checklist（唯讀同步） ---------- -->
       <section id="view-tasks" class="view">
         <div class="card keep-card">
+          <div class="keep-head">
+            <span class="keep-head-title">DayPilot ToDo</span>
+            <button type="button" id="todo-refresh" class="todo-refresh-btn" title="立即從 DayPilot 抓取最新 ToDo 資料">⟳ 重新整理</button>
+          </div>
           <div id="task-list" class="keep-list" aria-live="polite"></div>
         </div>
-        <p class="keep-hint">資料來自 DayPilot ToDo（約 15 分鐘同步）；新增、勾選、刪除請在 DayPilot 操作；拖曳左側 ☰ 可調整顯示順序。</p>
+        <p class="keep-hint">資料來自 DayPilot ToDo（每 15 分鐘同步）；新增、勾選、刪除請在 DayPilot 操作；按「⟳ 重新整理」可立即抓取；拖曳左側 ☰ 可調整顯示順序。</p>
       </section>
 
       <!-- ---------- Tab 2: Weekly schedule ---------- -->
@@ -538,7 +554,7 @@
         syncTimer: null,
         previewLoaded: false,
         previewLoading: false,
-        busy: { sync: false, reorder: false }
+        busy: { sync: false, reorder: false, daypilot: false }
       };
 
       function $(id) { return document.getElementById(id); }
@@ -548,6 +564,7 @@
         pinError: $('pin-error'), pinSubmit: $('pin-submit'),
         app: $('app'), topbarTitle: $('topbar-title'), todayLabel: $('today-label'),
         todoSummary: $('todo-summary'), logoutBtn: $('logout-btn'),
+        todoRefresh: $('todo-refresh'),
         taskList: $('task-list'), syncBtn: $('sync-btn'), syncBtnLabel: $('sync-btn-label'),
         kindleLog: $('kindle-log'),
         boardPreviewBox: $('board-preview-box'), boardPreviewSub: $('board-preview-sub'),
@@ -740,6 +757,34 @@
         }
         els.todoSummary.textContent = total > 0 ? ('已完成 ' + done + ' / ' + total) : '';
       }
+
+      /* ---------------- DayPilot ToDo 重新整理 ---------------- */
+      function updateTodoRefreshUI() {
+        if (!els.todoRefresh) return;
+        if (state.busy.daypilot) {
+          els.todoRefresh.disabled = true;
+          els.todoRefresh.textContent = '同步中…';
+        } else {
+          els.todoRefresh.disabled = false;
+          els.todoRefresh.textContent = '⟳ 重新整理';
+        }
+      }
+
+      els.todoRefresh.addEventListener('click', function () {
+        if (state.busy.daypilot) return;
+        state.busy.daypilot = true;
+        updateTodoRefreshUI();
+        api('refreshDayPilot').then(function (res) {
+          var n = res && typeof res.tasks === 'number' ? res.tasks : null;
+          toast('已從 DayPilot 更新' + (n !== null ? '（' + n + ' 筆待辦）' : ''));
+          return loadBoardData();
+        }).catch(function (err) {
+          if (!isUnauthorized(err.message)) toast('DayPilot 同步失敗：' + (err.message || '未知錯誤'), true);
+        }).then(function () {
+          state.busy.daypilot = false;
+          updateTodoRefreshUI();
+        });
+      });
 
       /* ---------------- Keep-style checklist ---------------- */
       var dragTaskEl = null;
