@@ -149,7 +149,7 @@ DATE_FONT_SIZE = 44
 WEEKDAY_FONT_SIZE = 30
 EMPTY_TASKS_FONT_SIZE = 22
 
-BASE_ROW_H = 48  # 精簡列基準高度（字型 22px、列首圓點 14px；不顯示科目膠囊）
+BASE_ROW_H = 48  # 精簡列基準高度（字型 26px、列首圓點 14px；不顯示科目膠囊）
 ROW_H_LE_3 = 56  # 1–3 筆：列高 56（最多 168px）
 ROW_H_4 = 52     # 4 筆：52×4=208px
 ROW_H_5 = 42     # 5 筆：42×5=210px
@@ -989,7 +989,7 @@ class BoardRenderer:
 
         check_path = f"M{p(5)},{cb_top + p(11)} L{p(10)},{cb_top + p(16)} L{p(17)},{cb_top + p(7)}"
 
-        task_font = max(18, _round(22 * scale))
+        task_font = max(18, _round(26 * scale))
         note_font = max(12, _round(13 * scale))
         task_x = max(cb_size + 8, _round(32 * scale))
         routine_scale = cb_size / 28.0

@@ -977,3 +977,13 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 **GAS 網頁待辦字型（`gas/Index.html`，GAS 版本 27）**
 - `.keep-title` 字型 `16.5px → 18.5px`（+2px，即「兩號」），其餘標題／提示不變；本機預覽 `dist/todo_tasks_v4.png` 確認列高與版面正常。線上 HTML 已確認 `font-size: 18.5px`。
 - 文件更新：README Kindle 看板操作、除錯與流程（電源鍵以提早醒來判定、觸控喚醒旗標、input_devices.txt）；README 待辦清單樣式無須改（未列 font size）。
+
+### 8.25 v2.7.5 釐清字型需求：Kindle 看板待辦清單項目放大（GAS 網頁字型還原）（2026-12-27 傍晚）
+
+使用者釐清：「兩號」是指 **Kindle 看板上的待辦清單項目字型**，不是 GAS 網頁待辦清單。
+
+- **GAS 網頁還原**：`gas/Index.html` `.keep-title` 由 18.5px 改回原 16.5px，部署 GAS 版本 28；線上確認 `font-size: 16.5px`、無 18.5px。
+- **Renderer 看板待辦項目字型放大**：`renderer/render_board.py` `build_metrics` 的 `task_font = max(18, _round(26 * scale))`（原 22，基準列高 48；+4px＝2 級）；其餘元件（列首符號、備註 13、task_x）不變。各列高字型：56/52/48→26、43/42→23、38→21、35→19、34/32/30/26→18（縮小下限維持 18）。更新 `BASE_ROW_H` 註解。
+- 測試更新 `test_fonts_and_components_shrink_with_row_height` 期望（m56/m48→26、m43→23、m38→21，其餘不變）；Python 101 項全部通過。
+- 預覽 `dist/v275_preview.png`（2 筆待辦）：26px Bold 任務文字與列首愛心、分隔虛線間距正常；待 dispatch workflow 更新線上 `board.png`。
+- README 待辦列版面規則更新：任務基準字型 26 Bold（原 22 放大 2 級 +4px）。

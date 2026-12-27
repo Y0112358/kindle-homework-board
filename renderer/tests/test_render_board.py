@@ -888,23 +888,23 @@ class TaskPlanTests(unittest.TestCase):
 
     def test_fonts_and_components_shrink_with_row_height(self):
         m56 = self.renderer.build_metrics(56)
-        self.assertEqual((m56.task_font, m56.note_font), (22, 13))
+        self.assertEqual((m56.task_font, m56.note_font), (26, 13))
         self.assertEqual(m56.checkbox_size, 22)
         self.assertEqual(m56.sep_y, 48)
         self.assertEqual(m56.task_x, 32)  # 無科目膠囊，文字緊接列首符號
         self.assertEqual(m56.check_path, "M5,28 L10,33 L17,24")
 
         m48 = self.renderer.build_metrics(48)
-        self.assertEqual((m48.task_font, m48.note_font), (22, 13))
+        self.assertEqual((m48.task_font, m48.note_font), (26, 13))
         self.assertEqual(m48.sep_y, 40)
         self.assertEqual(m48.task_x, 32)
 
         m43 = self.renderer.build_metrics(43)
-        self.assertEqual((m43.task_font, m43.note_font), (20, 12))
+        self.assertEqual((m43.task_font, m43.note_font), (23, 12))
         self.assertEqual((m43.checkbox_size, m43.task_x), (20, 29))
 
         m38 = self.renderer.build_metrics(38)
-        self.assertEqual((m38.task_font, m38.note_font), (18, 12))
+        self.assertEqual((m38.task_font, m38.note_font), (21, 12))
         self.assertEqual((m38.checkbox_size, m38.task_x), (17, 25))
 
         m34 = self.renderer.build_metrics(34)
