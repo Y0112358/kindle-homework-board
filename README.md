@@ -10,6 +10,24 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 規格書：[SPEC.md](SPEC.md)（初版直式）、[SPEC_Layout_kindle.md](SPEC_Layout_kindle.md)（橫式版面 v2，含 `board_template.svg`）。
 完整實作紀錄、遇到的問題與解法、部署現況見 [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md)。
 
+## 元件命名約定
+
+討論時統一用以下四個名稱（實際上有四個角色，GAS 與 Renderer 是分開的）：
+
+| 名稱 | 範圍 | 說明 |
+| :--- | :--- | :--- |
+| **DayPilot** | 外部來源（Firestore `daypilot-608e2`） | 行程、任務、完成紀錄、`prepareItems`（準備物品）的唯一來源 |
+| **GAS 中控台** | Google Apps Script Web App ＋ Google Sheets（`Tasks`／`Schedule`） | 手機管理網頁、對外端點（`csv`／`report`／`status`／`kindle_log`／`daypilot_*`）、每 15 分鐘的 DayPilot → Sheets 同步。**不負責產圖** |
+| **Renderer（產圖器）** | GitHub Actions `kindle-board.yml` ＋ `renderer/` Python | 讀 GAS CSV／天氣／Kindle 狀態 → 產生 `board.png` 發佈到 `board-assets` 分支 |
+| **Kindle 看板** | Kindle PW1 `kindle/update.sh` | 喚醒抓取 `board.png`、`eips` 顯示、回報電量（`action=report`）、休眠 |
+
+### 更新頻率與資料流
+
+- **DayPilot → GAS 中控台**：GAS 時間驅動觸發器每 **15 分鐘**（台灣 05:00–22:59）主動從 DayPilot Firestore 拉資料寫入 Sheets；不是由 Kindle 觸發，Kindle 回報電量也不會觸發 DayPilot 同步。也可由網頁／選單／`action=daypilot_sync` 手動同步。
+- **GAS 中控台 → Renderer**：GitHub Actions 每 **30 分鐘**（台灣 05:00、05:30、…、22:30）讀取 GAS CSV／`action=status` 並產圖；GAS 網頁的「立即更新看板」按鈕可手動 `workflow_dispatch`。晚上 23:00–05:00 不排程。GAS 網頁本身是開啟／操作時才載入 Sheets 資料，沒有自動推播。
+- **Renderer → Kindle 看板**：Kindle 在 **05:00–22:59 每 30 分鐘**喚醒（對齊 :10／:40 抓圖）、23:00–05:10 休眠不更新；每次成功連網都會呼叫 `action=report&bat=XX` 回報當下電量與伺服器時間。
+- **電量顯示**：看板 footer 的 `Sync: MM/DD HH:MM` 與電池百分比是「Kindle 最後一次回報」的伺服器時間與電量（由 Renderer 畫進 `board.png`），不是即時值；Kindle 若整晚沒有成功回報（Wi-Fi 逾時／休眠失敗／沒電），圖片會停在舊的 Sync 時間與舊電量。GAS 網頁的 **Kindle 活動紀錄**（最近 20 筆回報時間／電量）與 `action=kindle_log` 可確認 Kindle 最後活動時間。
+
 ```text
 手機瀏覽器 ──PIN──▶ Google Apps Script Web App（管理介面 + CSV / report / status 端點）
                               │
@@ -140,14 +158,16 @@ Schedule CSV： https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=c
 讀取狀態：     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=status&key=<CSV_TOKEN>
 DayPilot 狀態：https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=daypilot_status&key=<CSV_TOKEN>
 DayPilot 同步：https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=daypilot_sync&key=<CSV_TOKEN>
+Kindle 活動：  https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=kindle_log&key=<CSV_TOKEN>
 ```
 
 - `action=csv`：Tasks 端點會自動略過核取方塊預設的空白列；Schedule 只輸出 weekday 1～7（週一～週日），`periods` 欄為當日行程文字（每行一項；DayPilot 同步時為 `HH:mm 任務名稱`，已完成項目前加 `✓ `）；日期 `YYYY-MM-DD`、布林 `TRUE/FALSE`。
 - `action=report`：Kindle 更新腳本每次連網時呼叫（`bat` 為 0～100 整數），GAS 寫入
   `KINDLE_BATTERY` 與 `KINDLE_SYNCED_AT_MS`（伺服器時間），成功回傳純文字 `OK`。
 - `action=status`：回傳 JSON `{"ok":true,"battery":88,"syncedAtMs":1798...}`；尚未回報時兩者為 `null`。
+- `action=kindle_log`：回傳 Kindle 最近 20 次回報紀錄（最新在前）`{"ok":true,"log":[{"at":"yyyy-MM-dd HH:mm:ss","atMs":...,"battery":78}, ...]}`；由 `action=report` 自動寫入指令碼屬性 `KINDLE_REPORT_LOG`（環狀保留 20 筆）。
 - `action=daypilot_status`：只回報是否已設定金鑰／UID、金鑰格式是否有效、專案 ID、同步觸發器數量、上次同步時間與錯誤訊息（**不回傳任何金鑰或 UID 內容**）。
-- `action=daypilot_sync`：立即執行一次 DayPilot 同步（與選單「⟳ 立即同步 DayPilot 行程」相同），回傳 `{ok, today, weekday, tasks, inserted, updated, cleared, scheduleUpdated}`。
+- `action=daypilot_sync`：立即執行一次 DayPilot 同步（與選單「⟳ 立即同步 DayPilot 行程」相同），回傳 `{ok, today, weekday, tasks, inserted, updated, cleared, scheduleUpdated, itemsUpdated}`。
 - 這些網址（含 `key`）要視為秘密，只放在 GitHub Secrets 與 Kindle 的 `update.sh`。
 
 ### 6. 網頁管理介面（v2.2）
@@ -156,6 +176,7 @@ Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是�
 
 - **待辦事項**：
   - 不再顯示「當日行程」卡片（原本上方的今日行程與必帶物品唯讀卡片已移除，行程請看「每週行程」分頁）。
+  - 頁面最下方有 **Kindle 活動紀錄** 卡片：顯示最近 20 筆 Kindle 回報時間與電量（來自 `getBoardData.kindleLog`，需重新整理頁面更新）。
   - 快速新增：今天／明天／每日例行日期膠囊、科目下拉、備註、任務內容。
   - 每筆任務右側有 **✎ 編輯**（可修改日期／科目／任務內容／備註，呼叫 `updateTask`）與 **✕ 刪除**；
     勾選左側方框可快速切換完成狀態。

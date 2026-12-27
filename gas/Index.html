@@ -280,6 +280,25 @@
     .day-plan-list li.done { color: #777777; }
     .day-plan-empty { margin-top: 6px; font-size: 13.5px; color: var(--muted); }
 
+    /* ---------- Kindle activity log ---------- */
+    .kindle-log-card { padding: 12px 14px; }
+    .kindle-log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .kindle-log-title { font-size: 14px; font-weight: 800; }
+    .kindle-log-sub { font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+    .kindle-log-list {
+      list-style: none; margin: 0; padding: 0;
+      display: flex; flex-direction: column; max-height: 240px; overflow-y: auto;
+    }
+    .kindle-log-list li {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 4px 0; border-top: 1px solid #edf1f5; font-size: 13px;
+    }
+    .kindle-log-list li:first-child { border-top: 0; }
+    .kindle-log-time { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .kindle-log-bat { font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .kindle-log-bat.low { color: var(--danger); }
+    .kindle-log-empty { font-size: 13px; color: var(--muted); }
+
     /* ---------- Weekly schedule (週一～週日、無節次、每天多行) ---------- */
     .week-card { padding: 12px 14px 14px; }
     .week-title { font-size: 16px; font-weight: 800; margin: 0 0 2px; }
@@ -439,6 +458,8 @@
         </div>
 
         <div id="task-list" class="task-list" aria-live="polite"></div>
+
+        <div id="kindle-log" class="card kindle-log-card" aria-live="polite"></div>
       </section>
 
       <!-- ---------- Tab 2: Weekly schedule ---------- -->
@@ -491,6 +512,7 @@
         today: '',
         tasks: [],
         schedule: [],
+        kindleLog: [],
         selectedQuick: 'today', // today | tomorrow | daily | custom
         editingId: '',
         batchMode: false,
@@ -512,6 +534,7 @@
         taskDate: $('task-date'), taskCategory: $('task-category'), taskNote: $('task-note'),
         taskText: $('task-text'), addSubmit: $('add-submit'),
         taskList: $('task-list'), syncBtn: $('sync-btn'), syncBtnLabel: $('sync-btn-label'),
+        kindleLog: $('kindle-log'),
         batchToggle: $('batch-toggle'), batchBar: $('batch-bar'), batchCount: $('batch-count'),
         batchDone: $('batch-done'), batchUndone: $('batch-undone'),
         batchDelete: $('batch-delete'), batchCancel: $('batch-cancel'),
@@ -690,6 +713,7 @@
           state.today = data.today || '';
           state.tasks = data.tasks || [];
           state.schedule = data.schedule || [];
+          state.kindleLog = data.kindleLog || [];
           var alive = {};
           state.tasks.forEach(function (t) { alive[t.id] = true; });
           Object.keys(state.selected).forEach(function (id) {
@@ -700,6 +724,7 @@
           renderHeader();
           renderTasks();
           renderSchedule();
+          renderKindleLog();
           updateBatchUI();
           updateSyncUI();
           if (state.lastSyncAt && Date.now() - state.lastSyncAt < SYNC_COOLDOWN_MS) {
@@ -1291,6 +1316,56 @@
       els.batchDone.addEventListener('click', function () { runBatch('done'); });
       els.batchUndone.addEventListener('click', function () { runBatch('undone'); });
       els.batchDelete.addEventListener('click', function () { runBatch('delete'); });
+
+      /* ---------------- Kindle activity log（最近 20 筆回報） ---------------- */
+      function renderKindleLog() {
+        var box = els.kindleLog;
+        if (!box) return;
+        box.textContent = '';
+        var entries = state.kindleLog || [];
+
+        var head = document.createElement('div');
+        head.className = 'kindle-log-head';
+        var title = document.createElement('span');
+        title.className = 'kindle-log-title';
+        title.textContent = 'Kindle 活動紀錄';
+        var sub = document.createElement('span');
+        sub.className = 'kindle-log-sub';
+        sub.textContent = '最近 ' + entries.length + ' / 20 筆回報';
+        head.appendChild(title);
+        head.appendChild(sub);
+        box.appendChild(head);
+
+        if (!entries.length) {
+          var empty = document.createElement('div');
+          empty.className = 'kindle-log-empty';
+          empty.textContent = '尚無 Kindle 回報紀錄（Kindle 連網更新時會自動記錄）';
+          box.appendChild(empty);
+          return;
+        }
+
+        var ul = document.createElement('ul');
+        ul.className = 'kindle-log-list';
+        entries.forEach(function (entry) {
+          var li = document.createElement('li');
+          var timeEl = document.createElement('span');
+          timeEl.className = 'kindle-log-time';
+          timeEl.textContent = entry.at || (entry.atMs ? formatTimestamp(entry.atMs) : '—');
+          var batEl = document.createElement('span');
+          batEl.className = 'kindle-log-bat';
+          var bat = Number(entry.battery);
+          if (isFinite(bat)) {
+            batEl.textContent = bat + '%';
+            if (bat <= 15) batEl.classList.add('low');
+          } else {
+            batEl.textContent = '—';
+          }
+          li.appendChild(timeEl);
+          li.appendChild(batEl);
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      }
 
       /* ---------------- schedule helpers（每週行程頁使用） ---------------- */
       function weekdayNumberFromYMD(ymd) {

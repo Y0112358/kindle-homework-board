@@ -780,3 +780,29 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 新增 `POST_DRAW_REDRAW_DELAY=20`、`DRAWN_THIS_CYCLE` 狀態；`draw_board_image` 成功時設 `DRAWN_THIS_CYCLE=1`。
 - 新增 `redraw_board_after_status_settle()`：主迴圈 `wifi_off` 之後若本輪顯示過看板，等待 20 秒讓 Wi-Fi 狀態變化穩定，再執行 `eips -g "$IMG_CUR"` 重新顯示目前看板一次，覆蓋 Kindle 狀態列更新造成的左側黑條；記錄「等待 20 秒後重新顯示看板」與「延遲重繪成功／失敗」log。若本輪未顯示看板則不重繪。
 - `sh -n` 語法檢查 OK。**需在 KUAL 重新按 Start Homework Board 讓舊迴圈換載新腳本**。
+
+### 8.17 v2.4.9 元件命名、Kindle 活動紀錄（20 筆）、更新頻率釐清、電量異常診斷、Google Keep 評估（2026-12-27 上午）
+
+使用者提出六點：命名、GAS/Kindle 更新頻率與舊畫面原因、Kindle 抓取 log、電量顯示異常、是否改由 Kindle 本地顯示電量、以及用 Google Keep 記事清單當待辦來源。
+
+**元件命名**
+- 定義四個名稱：**DayPilot**（Firestore 來源）、**GAS 中控台**（Apps Script Web App＋Sheets，管理網頁、端點、DayPilot 15 分鐘同步，不產圖）、**Renderer 產圖器**（GitHub Actions＋Python，讀 GAS CSV/status/天氣產 `board.png`）、**Kindle 看板**（PW1 `update.sh` 抓圖、顯示、回報電量、休眠）。README 新增「元件命名約定」與「更新頻率與資料流」。
+
+**更新頻率（實際設定）**
+- DayPilot → GAS：GAS 時間觸發器每 15 分鐘（05:00–22:59）主動拉 Firestore；非 Kindle 觸發。
+- GAS → board.png：GitHub Actions cron 每 30 分鐘（台灣 05:00、05:30、…、22:30），加網頁手動 dispatch；23:00–05:00 不排程。
+- board.png → Kindle：Kindle 05:00–22:59 每 30 分鐘於 :10/:40 喚醒抓圖，23:00–05:10 休眠；GAS 網頁為開啟／操作時載入，非自動推播。
+- 舊畫面原因（Kindle log 證據）：12/26 18:10 回報 96% 後，18:40、18:49 Wi-Fi 逾時，18:41/18:43/18:49 rtcwake `short write` 失敗；之後完全沒有 log 直到 12/27 10:30 使用者以 KUAL 重新啟動（USB 充電 isCharging=1，10:36 拔線後抓到新圖並回報 78%）。夜間裝置未成功更新（疑似休眠失敗／低電關機），所以早上看到的是舊快取畫面與舊 Sync/電量。
+
+**Kindle 活動紀錄（GAS 版本 20）**
+- `Code.gs`：`action=report` 除了寫 `KINDLE_BATTERY`/`KINDLE_SYNCED_AT_MS`，新增 `codeReadKindleLog_`、`KINDLE_REPORT_LOG` 環狀 buffer（最多 20 筆 `{at: 'yyyy-MM-dd HH:mm:ss', atMs, battery}`，舊→新）；`getBoardData` 回傳最新在前的 `kindleLog`；新增 `action=kindle_log&key=<CSV_TOKEN>` JSON 端點。
+- `Index.html`：待辦事項頁最下方新增「Kindle 活動紀錄」卡片（最近 N/20 筆時間＋電量，≤15% 標紅），載入時由 `renderKindleLog()` 顯示；CSS `.kindle-log-*`。
+- Node 測試新增 `testKindleReportLogRingBuffer`（回報 25 次後保留最後 20 筆、最新在前、時間格式、未授權拒絕）；**12 項全部 PASS**。GAS 已部署版本 20；線上 `action=kindle_log` 初始回 `{"ok":true,"log":[]}`（從 v20 起記錄，下次 Kindle 回報即會出現），HTML 確認含新卡片與函式。
+
+**電量顯示**
+- 現行即為使用者說的方案 4：`update.sh` 每次成功連網都 `action=report&bat=XX`；GAS 存最新電量與伺服器時間；Renderer 讀 `action=status` 畫在 footer（Sync 時間即回報時間、電池百分比即回報電量）。此次異常是 Kindle 18:49 後整晚未再回報，圖片保留 12/26 18:10 的 96%；10:36 重新啟動後回報 78%，新圖會顯示 78%。GAS 活動紀錄可看出最後回報時間。
+- 未實作方案 5（Kindle 本地以 `eips` 文字疊印電量在保留區）：早期版本曾在 footer 用 `eips row col "Bat: XX%"` 疊印，但會有字型/方向/殘影與需自行清字問題；目前先維持雲端渲染方案並靠活動紀錄診斷。
+
+**Google Keep 評估**
+- 查官方 Google Keep API 文件：需在 Google Cloud 啟用 Keep API、建立服務帳戶，透過 Google Workspace 超級管理員設定 **domain-wide delegation**（scope `https://www.googleapis.com/auth/keep`）並模擬 Workspace 網域使用者；個人 Gmail 帳號不支援此 API（社群工具亦一致指出無 consumer 路徑）。Google Tasks API 雖支援個人帳號，但 Google Tasks 清單同樣沒有原生分享／委派 API，家人無法共同編輯同一清單。
+- 待使用者確認帳號類型：若為 Google Workspace 且有管理員權限，可再試 Keep API；若為個人 Gmail，建議改用共享的 Google Sheets 分頁（家人可直接用 Sheets App 編輯，GAS 讀取最簡單）或共享 Google Docs 清單。尚未開始實作 Keep 來源，等使用者提供記事清單資料／選擇替代方案。

@@ -26,9 +26,11 @@
  * 由 action=report 自動寫入的指令碼屬性（不需手動設定）：
  *   KINDLE_BATTERY       Kindle 最近一次回報的電量（整數 0~100）
  *   KINDLE_SYNCED_AT_MS  Kindle 最近一次回報的伺服器時間（毫秒 epoch），看板 Sync 時間即取自此值
+ *   KINDLE_REPORT_LOG    Kindle 最近 20 次回報紀錄 JSON（[{at, atMs, battery}]，由 action=report 自動寫入）
  */
 
 var CODE_TZ_ = 'Asia/Taipei';
+var CODE_KINDLE_LOG_LIMIT_ = 20;
 var CODE_TASKS_SHEET_ = 'Tasks';
 var CODE_SCHEDULE_SHEET_ = 'Schedule';
 var CODE_CATEGORIES_ = ['國語', '數學', '英語', '自然', '社會', '例行', '其他'];
@@ -54,6 +56,11 @@ function doGet(e) {
   //   <WEB_APP_URL>?action=status&key=<CSV_TOKEN>
   if (params.action === 'status') {
     return codeServeStatus_(params);
+  }
+  // Kindle 最近 20 次回報紀錄（診斷用）：
+  //   <WEB_APP_URL>?action=kindle_log&key=<CSV_TOKEN>
+  if (params.action === 'kindle_log') {
+    return codeServeKindleLog_(params);
   }
   // DayPilot 同步狀態（不回傳任何金鑰內容，只回報是否已設定／是否有效）：
   //   <WEB_APP_URL>?action=daypilot_status&key=<CSV_TOKEN>
@@ -140,7 +147,8 @@ function getBoardData(pin) {
     return ok_({
       today: today,
       tasks: tasks,
-      schedule: readSchedule_()
+      schedule: readSchedule_(),
+      kindleLog: codeReadKindleLog_(getScriptProps_()).slice(-CODE_KINDLE_LOG_LIMIT_).reverse()
     });
   } catch (err) {
     return fail_(errMessage_(err));
@@ -882,12 +890,54 @@ function codeHandleBatteryReport_(params) {
   }
   try {
     var props = getScriptProps_();
+    var nowMs = Date.now();
     props.setProperty('KINDLE_BATTERY', String(bat));
-    props.setProperty('KINDLE_SYNCED_AT_MS', String(Date.now()));
+    props.setProperty('KINDLE_SYNCED_AT_MS', String(nowMs));
+    var reportLog = codeReadKindleLog_(props);
+    reportLog.push({
+      at: Utilities.formatDate(new Date(nowMs), CODE_TZ_, 'yyyy-MM-dd HH:mm:ss'),
+      atMs: nowMs,
+      battery: bat
+    });
+    if (reportLog.length > CODE_KINDLE_LOG_LIMIT_) {
+      reportLog = reportLog.slice(reportLog.length - CODE_KINDLE_LOG_LIMIT_);
+    }
+    props.setProperty('KINDLE_REPORT_LOG', JSON.stringify(reportLog));
     return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
   } catch (err) {
     console.error('codeHandleBatteryReport_ failed: ' + (err && err.stack ? err.stack : err));
     return ContentService.createTextOutput('Error').setMimeType(ContentService.MimeType.TEXT);
+  }
+}
+
+/** 讀取 Kindle 最近回報紀錄（舊→新）；格式錯誤回空陣列。 */
+function codeReadKindleLog_(props) {
+  try {
+    var raw = props.getProperty('KINDLE_REPORT_LOG');
+    if (!raw) return [];
+    var arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+/** Kindle 回報紀錄端點：doGet?action=kindle_log&key=<CSV_TOKEN>（最新在前，最多 20 筆）。 */
+function codeServeKindleLog_(params) {
+  var expected = getScriptProps_().getProperty('CSV_TOKEN');
+  var provided = String(params.key === null || params.key === undefined ? '' : params.key);
+  if (!expected || provided !== String(expected)) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  try {
+    var log = codeReadKindleLog_(getScriptProps_()).slice(-CODE_KINDLE_LOG_LIMIT_).reverse();
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, log: log }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    console.error('codeServeKindleLog_ failed: ' + (err && err.stack ? err.stack : err));
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Error' }))
+      .setMimeType(ContentService.MimeType.JSON);
   }
 }
 

@@ -155,6 +155,19 @@ function makeContext(opts) {
         return 'fake-signature';
       }
     },
+    ContentService: {
+      MimeType: { TEXT: 'text/plain', JSON: 'application/json' },
+      createTextOutput: (text) => {
+        const out = {
+          text: String(text),
+          mime: 'text/plain',
+          setMimeType(m) { this.mime = m; return this; },
+          getContent() { return this.text; },
+          getMimeType() { return this.mime; }
+        };
+        return out;
+      }
+    },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null),
@@ -830,6 +843,30 @@ function testWeatherFailureDoesNotFailSync() {
   assert.ok(ctxBad.__fake.logs.some((m) => m.indexOf('WARN') === 0 && m.indexOf('天氣') !== -1));
 }
 
+/* ---------- 7. Kindle 回報紀錄（GAS 最近 20 筆） ---------- */
+
+function testKindleReportLogRingBuffer() {
+  const ctx = makeContext({ props: { CSV_TOKEN: 'tok' } });
+  for (let i = 0; i < 25; i++) {
+    const res = ctx.codeHandleBatteryReport_({ key: 'tok', bat: String(50 + i) });
+    assert.strictEqual(res.getContent(), 'OK');
+  }
+  const logRes = ctx.codeServeKindleLog_({ key: 'tok' });
+  const data = JSON.parse(logRes.getContent());
+  assert.strictEqual(data.ok, true);
+  assert.strictEqual(data.log.length, 20);
+  assert.strictEqual(data.log[0].battery, 74); // 最新：50+24
+  assert.strictEqual(data.log[19].battery, 55); // 最舊保留：50+5
+  assert.ok(data.log[0].atMs >= data.log[1].atMs);
+  assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(data.log[0].at));
+  assert.strictEqual(ctx.__fake.props.KINDLE_BATTERY, '74');
+  assert.ok(ctx.__fake.props.KINDLE_REPORT_LOG.indexOf('"battery":74') !== -1);
+
+  const bad = JSON.parse(ctx.codeServeKindleLog_({ key: 'wrong' }).getContent());
+  assert.strictEqual(bad.ok, false);
+  assert.strictEqual(bad.error, 'Unauthorized');
+}
+
 /* ---------- 執行 ---------- */
 
 const tests = [
@@ -843,7 +880,8 @@ const tests = [
   testUpdateScheduleItemsWeek,
   testPrepareItemsAndWeatherRules,
   testScheduleItemsOnlyWritesAndEscape,
-  testWeatherFailureDoesNotFailSync
+  testWeatherFailureDoesNotFailSync,
+  testKindleReportLogRingBuffer
 ];
 
 let failed = 0;
