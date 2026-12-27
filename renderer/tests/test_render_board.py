@@ -451,7 +451,7 @@ class WeatherPanelTests(unittest.TestCase):
         self.assertEqual(w["badge_font"], 16)
         self.assertEqual(w["desc_font"], 24)
         self.assertEqual(w["temp_font"], 48)
-        self.assertEqual(w["feels_font"], 18)
+        self.assertEqual(w["feels_font"], 22)
         self.assertEqual(w["pop_label_font"], 15)
         self.assertEqual(w["pop_font"], 28)
         self.assertEqual(w["advice_font"], 20)
@@ -888,40 +888,40 @@ class TaskPlanTests(unittest.TestCase):
 
     def test_fonts_and_components_shrink_with_row_height(self):
         m56 = self.renderer.build_metrics(56)
-        self.assertEqual((m56.task_font, m56.note_font, m56.capsule_font), (22, 13, 13))
-        self.assertEqual((m56.checkbox_size, m56.capsule_w, m56.capsule_h), (22, 44, 24))
+        self.assertEqual((m56.task_font, m56.note_font), (22, 13))
+        self.assertEqual(m56.checkbox_size, 22)
         self.assertEqual(m56.sep_y, 48)
-        self.assertEqual((m56.task_x, m56.capsule_x), (80, 28))
+        self.assertEqual(m56.task_x, 32)  # 無科目膠囊，文字緊接列首符號
         self.assertEqual(m56.check_path, "M5,28 L10,33 L17,24")
 
         m48 = self.renderer.build_metrics(48)
-        self.assertEqual((m48.task_font, m48.note_font, m48.capsule_font), (22, 13, 13))
+        self.assertEqual((m48.task_font, m48.note_font), (22, 13))
         self.assertEqual(m48.sep_y, 40)
-        self.assertEqual((m48.task_x, m48.capsule_x), (80, 28))
+        self.assertEqual(m48.task_x, 32)
 
         m43 = self.renderer.build_metrics(43)
-        self.assertEqual((m43.task_font, m43.note_font, m43.capsule_font), (20, 12, 12))
-        self.assertEqual((m43.checkbox_size, m43.capsule_w, m43.capsule_h), (20, 39, 22))
+        self.assertEqual((m43.task_font, m43.note_font), (20, 12))
+        self.assertEqual((m43.checkbox_size, m43.task_x), (20, 29))
 
         m38 = self.renderer.build_metrics(38)
-        self.assertEqual((m38.task_font, m38.note_font, m38.capsule_font), (18, 12, 11))
-        self.assertEqual((m38.checkbox_size, m38.capsule_w, m38.capsule_h), (17, 35, 19))
+        self.assertEqual((m38.task_font, m38.note_font), (18, 12))
+        self.assertEqual((m38.checkbox_size, m38.task_x), (17, 25))
 
         m34 = self.renderer.build_metrics(34)
-        self.assertEqual((m34.task_font, m34.note_font, m34.capsule_font), (18, 12, 11))
-        self.assertEqual((m34.checkbox_size, m34.capsule_w, m34.capsule_h), (16, 34, 18))
+        self.assertEqual((m34.task_font, m34.note_font), (18, 12))
+        self.assertEqual((m34.checkbox_size, m34.task_x), (16, 24))
 
         m32 = self.renderer.build_metrics(32)
-        self.assertEqual((m32.task_font, m32.note_font, m32.capsule_font), (18, 12, 11))
-        self.assertEqual((m32.checkbox_size, m32.capsule_w, m32.capsule_h), (16, 34, 18))
+        self.assertEqual((m32.task_font, m32.note_font), (18, 12))
+        self.assertEqual((m32.checkbox_size, m32.task_x), (16, 24))
         self.assertEqual(m32.sep_y, 26)
 
-        # 字型與元件只會隨列高縮小，不會放大
+        # 字型、符號與文字起點只會隨列高縮小／靠左，不會放大或右移
         for prev, cur in ((m56, m43), (m43, m38), (m38, m34), (m34, m32)):
             self.assertLessEqual(cur.task_font, prev.task_font)
             self.assertLessEqual(cur.note_font, prev.note_font)
             self.assertLessEqual(cur.checkbox_size, prev.checkbox_size)
-            self.assertLessEqual(cur.capsule_w, prev.capsule_w)
+            self.assertLessEqual(cur.task_x, prev.task_x)
 
     def test_rows_fit_inside_tasks_region_and_never_overlap(self):
         for n in (1, 7, 8, 9, 10, 25):
@@ -956,7 +956,7 @@ class TaskPlanTests(unittest.TestCase):
         layout = plan.layouts[0]
         self.assertTrue(layout.text.endswith("…"))
         font = self.renderer._font("bold", plan.metrics.task_font)
-        max_w = self.renderer.rw - plan.metrics.task_x - 4
+        max_w = self.renderer.lw - plan.metrics.task_x - 4
         self.assertLessEqual(font.getlength(layout.text), max_w + 0.01)
 
     def test_overdue_and_done_rows_formatting(self):
@@ -967,18 +967,18 @@ class TaskPlanTests(unittest.TestCase):
         ]
         plan = self.renderer.plan_tasks(tasks)
         overdue, normal, done = plan.layouts
-        # 逾期以列首實心圓點表示，不再有「逾期」膠囊與 [科目] 前綴
+        # 逾期以列首實心圓點表示，不再有「逾期」膠囊、[科目] 前綴或科目膠囊
         self.assertEqual(overdue.text, "Unit 4 單字訂正")
-        self.assertEqual(overdue.category_label, "英語")
-        self.assertEqual(normal.category_label, "國語")
         self.assertFalse(normal.text.startswith("["))
         self.assertEqual(normal.note, "約 20 min")
-        self.assertEqual(done.category_label, "音樂")
         self.assertEqual(done.note, "已完成")
 
         now = datetime(2026, 12, 21, 15, 59, tzinfo=TZ)
         svg = self.renderer.build_svg(tasks, None, "今日行程", now, schedule_weekday=1)
         self.assertIn(">Unit 4 單字訂正<", svg)
+        # 科目不再以任何形式畫在看板上
+        for category in ("英語", "國語", "音樂"):
+            self.assertNotIn(f">{category}<", svg)
         # 圖例已精簡為「待辦」「完成」，列上與圖例都不再出現「逾期」
         self.assertNotIn(">逾期<", svg)
         self.assertNotIn('text-anchor="middle">逾期<', svg)
@@ -1013,9 +1013,9 @@ class TaskPlanTests(unittest.TestCase):
         svg = self.renderer.build_svg(tasks, None, "今日行程", now, schedule_weekday=1)
         # 逾期列首為實心黑圓點（僅任務列 1 次；圖例已無逾期）
         self.assertEqual(svg.count('fill="#000000" stroke="#000000"'), 1)
-        # 逾期列改用一般科目膠囊，不再有「逾期」文字膠囊
-        self.assertIn(">英語<", svg)
+        # 不再有「逾期」文字膠囊，也不顯示科目
         self.assertNotIn(">逾期<", svg)
+        self.assertNotIn(">英語<", svg)
         self.assertNotIn('text-anchor="middle">逾期<', svg)
         # 例行空心愛心：1 個任務列（圖例已無例行）
         self.assertEqual(svg.count(rb.HEART_PATH), 1)
@@ -1032,13 +1032,20 @@ class TaskPlanTests(unittest.TestCase):
         self.assertTrue(layout.note.endswith("…"))
         self.assertLessEqual(note_font.getlength(layout.note), self.renderer.rw * 0.35 + 0.01)
 
-    def test_long_category_capsule_truncated(self):
-        tasks = [_make_display("任務", category="自然與生活科技")]
+    def test_category_not_rendered(self):
+        tasks = [
+            _make_display("任務", category="自然與生活科技"),
+            _make_display("預設類別", order=1),
+        ]
         plan = self.renderer.plan_tasks(tasks)
-        layout = plan.layouts[0]
-        self.assertTrue(layout.category_label.endswith("…"))
-        font = self.renderer._font("bold", plan.metrics.capsule_font)
-        self.assertLessEqual(font.getlength(layout.category_label), plan.metrics.capsule_w - 8 + 0.01)
+        self.assertEqual([l.text for l in plan.layouts], ["任務", "預設類別"])
+        svg = self.renderer.build_svg(
+            tasks, None, "今日行程", datetime(2026, 12, 21, 15, 59, tzinfo=TZ), schedule_weekday=1
+        )
+        for category in ("自然與生活科技", "其他"):
+            self.assertNotIn(category, svg)
+        # 任務文字緊接列首符號，不再預留 80px 科目膠囊欄位
+        self.assertEqual(plan.metrics.task_x, 32)
 
     def test_tasks_context_progress_and_overflow(self):
         tasks = [

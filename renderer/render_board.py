@@ -77,7 +77,7 @@ WEATHER_BADGE_FONT = 16
 WEATHER_DESC_FONT = 24
 WEATHER_TEMP_FONT = 48
 WEATHER_TEMP_MIN_FONT = 30
-WEATHER_FEELS_FONT = 18
+WEATHER_FEELS_FONT = 22
 WEATHER_POP_LABEL_FONT = 15
 WEATHER_POP_FONT = 28
 WEATHER_ADVICE_FONT = 20
@@ -149,7 +149,7 @@ DATE_FONT_SIZE = 44
 WEEKDAY_FONT_SIZE = 30
 EMPTY_TASKS_FONT_SIZE = 22
 
-BASE_ROW_H = 48  # 精簡列基準高度（字型 22px、列首圓點 14px、膠囊 44×24）
+BASE_ROW_H = 48  # 精簡列基準高度（字型 22px、列首圓點 14px；不顯示科目膠囊）
 ROW_H_LE_3 = 56  # 1–3 筆：列高 56（最多 168px）
 ROW_H_4 = 52     # 4 筆：52×4=208px
 ROW_H_5 = 42     # 5 筆：42×5=210px
@@ -260,20 +260,12 @@ class TaskMetrics:
     scale: float
     task_font: int
     note_font: int
-    capsule_font: int
     checkbox_size: int
     checkbox_radius: int
     checkbox_stroke: float
     check_stroke: float
     check_path: str
     cb_top: int
-    capsule_x: int
-    capsule_w: int
-    capsule_h: int
-    capsule_radius: int
-    cap_top: int
-    cap_text_x: float
-    cap_text_y: int
     task_x: int
     task_text_y: int
     dot_cx: float
@@ -291,9 +283,8 @@ class TaskMetrics:
 @dataclass(frozen=True)
 class TaskLayout:
     task: DisplayTask
-    text: str  # 實際繪製的單行任務文字（逾期含 [科目] 前綴，已截斷）
+    text: str  # 實際繪製的單行任務文字（已截斷）
     note: str  # 實際繪製的備註（右對齊，已截斷；空字串表示無）
-    category_label: str  # 科目膠囊文字
     y0: int
     y1: int  # exclusive
 
@@ -984,8 +975,8 @@ class BoardRenderer:
 
     @staticmethod
     def build_metrics(row_h: int) -> TaskMetrics:
-        """左欄精簡待辦列尺寸：以列高 48 為基準（字型 22、核取方塊 22、膠囊 44×24），
-        列高更小時等比例縮小；列高 >=48 時維持基準尺寸不放大。"""
+        """左欄精簡待辦列尺寸：以列高 48 為基準（字型 22、列首符號 22），
+        列高更小時等比例縮小；列高 >=48 時維持基準尺寸不放大。不顯示科目膠囊。"""
         scale = min(1.0, row_h / float(BASE_ROW_H))
         cy = row_h // 2
         cb_size = max(16, _round(22 * scale))
@@ -1000,12 +991,7 @@ class BoardRenderer:
 
         task_font = max(18, _round(22 * scale))
         note_font = max(12, _round(13 * scale))
-        cap_font = max(11, _round(13 * scale))
-        cap_w = max(34, _round(44 * scale))
-        cap_h = max(18, _round(24 * scale))
-        cap_x = _round(28 * scale)
-        cap_r = max(2, _round(4 * scale))
-        task_x = max(_round(80 * scale), cap_x + cap_w + 4)
+        task_x = max(cb_size + 8, _round(32 * scale))
         routine_scale = cb_size / 28.0
         routine_transform = f"translate(0, {cb_top}) scale({routine_scale:.4f})"
         routine_stroke_width = round(2.8 / routine_scale, 2)
@@ -1027,20 +1013,12 @@ class BoardRenderer:
             scale=scale,
             task_font=task_font,
             note_font=note_font,
-            capsule_font=cap_font,
             checkbox_size=cb_size,
             checkbox_radius=max(2, _round(3.5 * scale)),
             checkbox_stroke=cb_stroke,
             check_stroke=check_stroke,
             check_path=check_path,
             cb_top=cb_top,
-            capsule_x=cap_x,
-            capsule_w=cap_w,
-            capsule_h=cap_h,
-            capsule_radius=cap_r,
-            cap_top=cy - cap_h // 2,
-            cap_text_x=cap_x + cap_w / 2.0,
-            cap_text_y=cy + _round(0.32 * cap_font),
             task_x=task_x,
             task_text_y=cy + _round(0.30 * task_font),
             dot_cx=dot_cx,
@@ -1055,16 +1033,9 @@ class BoardRenderer:
             routine_stroke_width=routine_stroke_width,
         )
 
-    def _format_task_texts(self, t: DisplayTask, metrics: TaskMetrics) -> tuple[str, str, str]:
-        """回傳 (任務文字, 備註, 膠囊文字)，均已依欄寬截斷。"""
-        category = " ".join((t.category or "").split()) or "其他"
+    def _format_task_texts(self, t: DisplayTask, metrics: TaskMetrics) -> tuple[str, str]:
+        """回傳 (任務文字, 備註)，均已依欄寬截斷；不顯示科目。"""
         task_weight = "medium" if t.done else "bold"
-
-        # 逾期以列首實心方框表示（不再使用「逾期」膠囊），所有列都顯示科目膠囊
-        cap_weight = "medium" if t.done else "bold"
-        cap_measure_font = self._font(cap_weight, metrics.capsule_font)
-        cap_label = truncate_to_width(category, cap_measure_font, max(8, metrics.capsule_w - 8))
-
         raw_task = " ".join((t.task or "").split())
 
         note_font = self._font("medium", metrics.note_font)
@@ -1079,7 +1050,7 @@ class BoardRenderer:
         reserved = (note_w + metrics.note_gap) if note else 0.0
         task_max_w = max(50.0, self.lw - metrics.task_x - reserved - 4)
         text = truncate_to_width(raw_task, self._font(task_weight, metrics.task_font), task_max_w)
-        return text, note, cap_label
+        return text, note
 
     def plan_tasks(self, tasks: Sequence[DisplayTask]) -> TaskPlan:
         """計算要顯示的任務、列高與每列文字（配合左欄底部攜帶物品框，總高上限 211px）。
@@ -1111,13 +1082,12 @@ class BoardRenderer:
         layouts: list[TaskLayout] = []
         for i, t in enumerate(tasks[:visible]):
             y0 = TASKS_TOP + i * row_h
-            text, note, cap_label = self._format_task_texts(t, metrics)
+            text, note = self._format_task_texts(t, metrics)
             layouts.append(
                 TaskLayout(
                     task=t,
                     text=text,
                     note=note,
-                    category_label=cap_label,
                     y0=y0,
                     y1=y0 + row_h,
                 )
@@ -1460,7 +1430,6 @@ class BoardRenderer:
                     "done": t.done,
                     "overdue": t.overdue,
                     "symbol": symbol,
-                    "category_label": layout.category_label,
                 }
             )
         overflow = {

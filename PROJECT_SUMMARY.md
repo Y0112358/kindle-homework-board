@@ -858,3 +858,17 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 **測試與驗證**
 - Node 新增 `testRenameTask`（只改 task、保留其他欄位、`=` 跳脫、PIN／空白／找不到／過長錯誤）；**15 項全部 PASS**。
 - 本機 mock（`dist/keep_tasks_v2.png`、`dist/keep_edit_v2.png`）與 CDP smoke：每列無任何 chip/meta、點文字只出現單行 input 無 select/date/textarea、未改文字直接關閉、改名呼叫 `renameTask(pin, id, 新文字)` 並更新清單、快速新增／勾選／拖曳排序／LOG 預覽皆正常。
+
+### 8.20 v2.6.2 看板待辦列移除科目膠囊、體感溫度字型放大（2026-12-27 下午）
+
+使用者回饋：
+1. 「待辦事項」的項目不需要顯示類別，例如「其他」的小方框（指 Kindle 看板左欄任務列）。
+2. 體感溫度的字型可以大一點。
+
+**Renderer 產圖器（`renderer/render_board.py`、`renderer/templates/board.svg.j2`）**
+- 待辦事項列**移除科目膠囊**：模板不再繪製 `capsule_x/w/h` 與 `category_label`；`TaskMetrics` 移除 `capsule_*`／`cap_*` 欄位（保留任務欄位），`TaskLayout` 移除 `category_label`，`_format_task_texts` 改回傳 `(text, note)`；`_build_tasks_context` 不再輸出 `category_label`。
+- 任務文字起點改為 `task_x = max(cb_size + 8, _round(32 * scale))`（列高 56/48→32、43→29、38→25、34/32/26→24），不再預留 80px 科目欄位，文字可用寬度增加；列首符號（空心／實心圓、愛心、完成灰勾）、右對齊備註、完成刪除線與溢位提示不變。
+- 體感溫度 `WEATHER_FEELS_FONT` 18 → **22** Medium（仍 Medium #555555、基線 y=246；實測寬度 143px，遠小於 `desc_max_w` 218px，不截斷、不與高低溫重疊）。
+- 更新 `renderer/tests/test_render_board.py`：`feels_font` 期望 22；`TaskMetrics` 移除膠囊斷言並改驗證各列高 `task_x`；`test_long_task_title_truncated_with_ellipsis` 改用 `lw`；`test_overdue_and_done_rows_formatting`／`test_task_symbols_match_state` 改驗證 SVG 不含科目文字；`test_long_category_capsule_truncated` 改為 `test_category_not_rendered`。**Python 101 項全部通過**。
+- 預覽 `dist/v261_preview.png`（demo 5 筆＋體感 22）：任務列只有列首符號＋任務文字＋右側備註，無「其他」等科目小方框；「體感 14°–21°C」明顯放大且版面不重疊。
+- README 版面規則摘要更新（體感 22、移除科目膠囊／task_x 規則）。

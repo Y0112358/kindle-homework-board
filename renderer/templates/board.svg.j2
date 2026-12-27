@@ -125,13 +125,6 @@
       <circle cx="{{ m.dot_cx }}" cy="{{ m.cy }}" r="{{ m.dot_r }}" fill="#FFFFFF" stroke="#000000" stroke-width="{{ m.checkbox_stroke }}" />
       {% endif %}
       {% if row.done %}
-      <rect x="{{ m.capsule_x }}" y="{{ m.cap_top }}" width="{{ m.capsule_w }}" height="{{ m.capsule_h }}" rx="{{ m.capsule_radius }}" fill="#F4F4F4" stroke="#999999" stroke-width="1.5" />
-      <text x="{{ m.cap_text_x }}" y="{{ m.cap_text_y }}" font-size="{{ m.capsule_font }}" class="medium" fill="#777777" text-anchor="middle">{{ row.category_label }}</text>
-      {% else %}
-      <rect x="{{ m.capsule_x }}" y="{{ m.cap_top }}" width="{{ m.capsule_w }}" height="{{ m.capsule_h }}" rx="{{ m.capsule_radius }}" fill="#EEEEEE" stroke="#000000" stroke-width="1.5" />
-      <text x="{{ m.cap_text_x }}" y="{{ m.cap_text_y }}" font-size="{{ m.capsule_font }}" class="bold" fill="#000000" text-anchor="middle">{{ row.category_label }}</text>
-      {% endif %}
-      {% if row.done %}
       <text x="{{ m.task_x }}" y="{{ m.task_text_y }}" font-size="{{ m.task_font }}" class="medium" fill="#777777" text-decoration="line-through">{{ row.text }}</text>
       {% else %}
       <text x="{{ m.task_x }}" y="{{ m.task_text_y }}" font-size="{{ m.task_font }}" class="bold" fill="#000000">{{ row.text }}</text>
