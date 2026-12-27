@@ -26,7 +26,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 - **DayPilot → GAS 中控台**：GAS 時間驅動觸發器每 **15 分鐘**（台灣 05:00–22:59）主動從 DayPilot Firestore 拉資料寫入 Sheets；不是由 Kindle 觸發，Kindle 回報電量也不會觸發 DayPilot 同步。也可由網頁／選單／`action=daypilot_sync` 手動同步。
 - **GAS 中控台 → Renderer**：GitHub Actions 每 **30 分鐘**（台灣 05:00、05:30、…、22:30）讀取 GAS CSV／`action=status` 並產圖；GAS 網頁的「立即更新看板」按鈕可手動 `workflow_dispatch`。晚上 23:00–05:00 不排程。GAS 網頁本身是開啟／操作時才載入 Sheets 資料，沒有自動推播。
 - **Renderer → Kindle 看板**：Kindle 在 **05:00–22:59 每 30 分鐘**喚醒（對齊 :10／:40 抓圖）、23:00–05:10 休眠不更新；每次成功連網都會呼叫 `action=report&bat=XX` 回報當下電量與伺服器時間。
-- **電量顯示**：看板 footer 的 `Sync: MM/DD HH:MM` 與電池百分比是「Kindle 最後一次回報」的伺服器時間與電量（由 Renderer 畫進 `board.png`），不是即時值；Kindle 若整晚沒有成功回報（Wi-Fi 逾時／休眠失敗／沒電），圖片會停在舊的 Sync 時間與舊電量。GAS 網頁的 **Kindle 活動紀錄**（最近 20 筆回報時間／電量）與 `action=kindle_log` 可確認 Kindle 最後活動時間。
+- **電量顯示**：看板 footer 的 `Sync: MM/DD HH:MM` 與電池百分比是「Kindle 最後一次回報」的伺服器時間與電量（由 Renderer 畫進 `board.png`），不是即時值；Kindle 若整晚沒有成功回報（Wi-Fi 逾時／休眠失敗／沒電），圖片會停在舊的 Sync 時間與舊電量。GAS 網頁 **LOG** 分頁的 **看板預覽**（最新 `board.png`）與 **Kindle 活動紀錄**（最近 20 筆回報時間／電量；另有 `action=kindle_log`）可確認 Kindle 最後活動時間。
 
 ```text
 手機瀏覽器 ──PIN──▶ Google Apps Script Web App（管理介面 + CSV / report / status 端點）
@@ -55,7 +55,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 │   ├── Code.gs               # Web App 後端：PIN 驗證、CRUD API、CSV / report / status 端點、GitHub Dispatch
 │   ├── DayPilotSync.gs       # DayPilot 同步：Firestore 雲端存檔 → 每週行程（Schedule.periods）＋ dp_ 待辦任務
 │   ├── Setup.gs              # 選單（初始化、每日重置、立即同步 DayPilot、安裝 DayPilot 每 15 分鐘同步）
-│   ├── Index.html            # 手機優先單頁管理介面（待辦事項／每週行程與必帶物品唯讀同步）
+│   ├── Index.html            # 手機優先單頁管理介面（Keep 式待辦清單／每週行程唯讀／LOG 看板預覽與活動紀錄）
 │   ├── appsscript.json       # GAS 資訊清單（V8、台北時區、Web App 執行身分與存取權）
 │   └── .clasp.json           # clasp 專案綁定（scriptId）
 ├── renderer/
@@ -66,7 +66,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 │   ├── fonts/                # NotoSansTC-Regular / Medium / Bold OTF
 │   └── tests/                # unittest 單元測試（test_render_board.py、test_weather.py）
 ├── tests/
-│   └── daypilot_sync_test.js # DayPilot 同步與 updateScheduleItemsWeek 的 Node.js 測試
+│   └── daypilot_sync_test.js # DayPilot 同步、reorderTasks 與 LOG 看板預覽的 Node.js 測試
 ├── .github/workflows/
 │   └── kindle-board.yml      # 定時產圖、天氣/狀態抓取、amend + force-push board-assets 分支
 ├── kindle/
@@ -105,8 +105,8 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 | `DAY_PILOT_SA_KEY` | 推薦 | DayPilot 同步：Firebase 專案 `daypilot-608e2` 的服務帳戶金鑰 JSON（唯讀 Firestore，見下方 §7）。**不可放進 repo** |
 | `DAY_PILOT_UID` | 推薦 | DayPilot 帳號的 Firebase Authentication UID |
 | `DAY_PILOT_EMAIL` | 選配 | 未設 `DAY_PILOT_UID` 時用來查 UID（需服務帳戶有 Firebase Authentication 讀取權限） |
-| `GH_TOKEN` | 推薦 | GitHub PAT，供網頁「立即更新看板」按鈕呼叫 workflow_dispatch。Fine-grained token 需給看板儲存庫 **Actions: Read and write**；classic token 需 `repo`（私人儲存庫再加 `workflow`） |
-| `GH_REPO` | 推薦 | 看板專案所在的 GitHub 儲存庫，格式 `owner/repo` |
+| `GH_TOKEN` | 推薦 | GitHub PAT，供網頁「立即更新看板」按鈕呼叫 workflow_dispatch，以及 LOG 頁看板預覽讀取 GitHub Contents API。Fine-grained token 需給看板儲存庫 **Actions: Read and write**（若同時有 Contents: Read 可避免匿名 API 速率限制，沒有時預覽會自動改用公開讀取）；classic token 需 `repo`（私人儲存庫再加 `workflow`） |
+| `GH_REPO` | 推薦 | 看板專案所在的 GitHub 儲存庫，格式 `owner/repo`；「立即更新看板」與 LOG 看板預覽都需要 |
 | `GH_WORKFLOW_ID` | 選配 | workflow 檔名或 ID，預設 `kindle-board.yml` |
 | `GH_REF` | 選配 | dispatch 要執行的分支，預設 `main`（需與實際預設分支一致） |
 | `ARCHIVE_AFTER_DAYS` | 選配 | 已完成任務超過幾天自動刪除，預設 `14`；設 `0` 或 `off` 停用自動封存 |
@@ -144,7 +144,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
    - 之後改程式碼：`clasp push --force` → `clasp version "<說明>"` → `clasp update-deployment <deploymentId> -V <版本> -d "<說明>"`，URL 不變。
 4. 手機開啟該 URL → 輸入 `APP_PIN` → 可「加到主畫面」當作 App 捷徑。
    - 首次開啟會要求 PIN，通過後儲存在 `localStorage`，之後自動登入；按右上「登出」可清除。
-   - 網頁上的 **⟳ 立即更新看板** 按鈕（位於底部「待辦事項／每週行程」分頁列最右側）會呼叫 `triggerBoardRender`，
+   - 網頁上的 **⟳ 立即更新看板** 按鈕（位於底部分頁列最右側）會呼叫 `triggerBoardRender`，
      透過 GitHub API 立刻觸發產圖；30 秒冷卻防連點（按鈕文字顯示冷卻秒數）。需要先設定 `GH_TOKEN`／`GH_REPO`。
 
 ### 5. Web App 端點（`doGet`）
@@ -170,21 +170,23 @@ Kindle 活動：  https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action
 - `action=daypilot_sync`：立即執行一次 DayPilot 同步（與選單「⟳ 立即同步 DayPilot 行程」相同），回傳 `{ok, today, weekday, tasks, inserted, updated, cleared, scheduleUpdated, itemsUpdated}`。
 - 這些網址（含 `key`）要視為秘密，只放在 GitHub Secrets 與 Kindle 的 `update.sh`。
 
-### 6. 網頁管理介面（v2.2）
+### 6. 網頁管理介面
 
-Web App 首頁（輸入 PIN 後）有兩個獨立分頁，底部列最右側是深色的 **⟳ 立即更新看板** 按鈕：
+Web App 首頁（輸入 PIN 後）有三個分頁：**待辦事項／每週行程／LOG**，底部列最右側是深色的 **⟳ 立即更新看板** 按鈕：
 
-- **待辦事項**：
-  - 不再顯示「當日行程」卡片（原本上方的今日行程與必帶物品唯讀卡片已移除，行程請看「每週行程」分頁）。
-  - 頁面最下方有 **Kindle 活動紀錄** 卡片：顯示最近 20 筆 Kindle 回報時間與電量（來自 `getBoardData.kindleLog`，需重新整理頁面更新）。
-  - 快速新增：今天／明天／每日例行日期膠囊、科目下拉、備註、任務內容。
-  - 每筆任務右側有 **✎ 編輯**（可修改日期／科目／任務內容／備註，呼叫 `updateTask`）與 **✕ 刪除**；
-    勾選左側方框可快速切換完成狀態。
-  - **☑ 批次選取**：進入選取模式後點選多筆任務，底部出現「完成／取消完成／刪除／結束」批次操作列（呼叫 `toggleTask` / `deleteTask`）。
+- **待辦事項（Google Keep 風格單頁清單）**：
+  - 不再分組（逾期／今天／每日例行／未來），所有未歸檔任務（含未來日期；昨日以前已完成不顯示）以單一卡片清單顯示，順序即 `Tasks` 工作表列順序。
+  - 每列左側 **☰ 拖曳把手**（拖曳或桌機 ↑ ↓ 鍵調整順序；放開後呼叫 `reorderTasks` 只搬動指定列，DayPilot `dp_` 列仍由同步以 id 原地更新）、圓角核取方塊（呼叫 `toggleTask`）、標題與科目／逾期或日期／備註標籤、右側 **✕ 刪除**（呼叫 `deleteTask`）。
+  - 點文字進入行內編輯（日期膠囊／科目／備註／任務內容，呼叫 `updateTask`）。
+  - 卡片底部 **＋ 新增項目**：輸入後按 Enter 或 ＋ 快速新增（呼叫 `addTask`，預設日期今天、科目其他、備註空白；日期等細節可事後點擊編輯）。
+  - 原本的日期膠囊新增表單、批次選取工具列與 **Kindle 活動紀錄** 已移除（活動紀錄移至 LOG 分頁）。
 - **每週行程**（週一～週日、無節次；行程與必帶物品都以 DayPilot 為主、全程唯讀）：
   - 每天的 **行程** 為唯讀顯示（來自 DayPilot 同步的 `Schedule.periods`，標示「DayPilot 自動同步，唯讀」；已完成項目以灰階顯示、無項目符號，長行續行對齊時間後方；無行程時顯示「尚無行程（等待 DayPilot 同步）」）。
   - 每天的 **必帶物品** 也改為唯讀顯示（來自 DayPilot 任務的 `prepareItems`，標示「DayPilot 自動同步，唯讀」；空值顯示「無特別攜帶物品」；今天那列會標示「今天」）。
     原本的「儲存整週必帶物品」按鈕與 textarea 已移除；`Code.gs` 的 `updateScheduleItemsWeek` 端點保留但不被網頁呼叫，直接在 Sheets 手動改 `items` 會在下次 15 分鐘同步被 DayPilot 覆寫。
+- **LOG**：
+  - 上方 **看板預覽** 卡片：切到此分頁時呼叫 `getBoardPreview(pin, force)`，由 GAS 透過 GitHub Contents API 讀取 `board-assets` 分支最新的 `kindle/<16碼>/board.png`，以 base64 回傳後在網頁旋轉 90° 成橫式預覽（不在前端暴露圖檔路徑）。GAS 端快取 5 分鐘；按 **⟳ 重新整理** 會帶 `force=true` 強制重抓。
+  - 下方 **Kindle 活動紀錄** 卡片：顯示最近 20 筆 Kindle 回報時間與電量（來自 `getBoardData.kindleLog`，需重新整理頁面更新）。
 
 ### 7. DayPilot 每日行程同步（`DayPilotSync.gs`）
 

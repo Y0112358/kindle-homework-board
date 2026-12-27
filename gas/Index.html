@@ -237,37 +237,91 @@
     .sched-form .field { margin-top: 12px; }
     .sched-form .btn { margin-top: 2px; }
 
-    /* ---------- Task toolbar / batch / inline edit ---------- */
-    .list-toolbar {
-      display: flex; align-items: center; justify-content: space-between;
-      gap: 8px; margin: 14px 4px 6px;
-    }
-    .list-heading { font-size: 13px; font-weight: 800; color: var(--muted); letter-spacing: .04em; }
+    /* ---------- Keep-style checklist ---------- */
     .btn-sm { min-height: 36px; padding: 0 12px; font-size: 13px; border-radius: 999px; }
     .btn-ghost { background: #fff; border: 1.5px solid #cbd5e1; color: #334155; }
     .btn-danger { background: var(--danger); color: #fff; }
-    .task-item { cursor: default; }
-    body.batch-mode .task-item { cursor: pointer; }
-    .task-item.selected { outline: 2px solid var(--primary); background: #eef5fb; }
-    .task-edit { padding: 12px; margin-bottom: 8px; border: 1.5px solid var(--primary); }
+    .keep-card { padding: 0; overflow: hidden; border-radius: 16px; }
+    .keep-list { display: flex; flex-direction: column; }
+    .keep-item {
+      display: flex; align-items: flex-start; gap: 0;
+      padding: 2px 2px 2px 0; border-bottom: 1px solid #edf1f5;
+      background: var(--card); position: relative;
+      transition: background .12s ease, box-shadow .12s ease;
+    }
+    .keep-item:last-child { border-bottom: 0; }
+    .keep-item.done { background: #f8fafc; }
+    .keep-item.dragging {
+      background: #f1f5f9; border-radius: 12px; z-index: 5;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, .18);
+    }
+    body.keep-dragging { user-select: none; -webkit-user-select: none; }
+    .keep-drag {
+      flex: 0 0 auto; width: 32px; min-height: 48px; align-self: stretch;
+      display: flex; align-items: center; justify-content: center;
+      border: none; background: transparent; color: #94a3b8;
+      font-size: 18px; line-height: 1; padding: 0; border-radius: 8px;
+      cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+    }
+    .keep-drag:active { cursor: grabbing; color: var(--primary); background: #eef2f7; }
+    .keep-check {
+      flex: 0 0 auto; width: 44px; min-height: 48px; align-self: stretch;
+      display: flex; align-items: center; justify-content: center;
+      border: none; background: transparent; padding: 0; cursor: pointer;
+    }
+    .keep-check .box {
+      width: 24px; height: 24px; border-radius: 6px;
+      border: 2px solid #5f6368; background: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; font-weight: 900; line-height: 1; color: #fff;
+      transition: background .12s ease, border-color .12s ease;
+    }
+    .keep-check[aria-checked="true"] .box { background: var(--primary); border-color: var(--primary); }
+    .keep-check[aria-checked="true"] .box::after { content: "✓"; }
+    .keep-body { flex: 1 1 auto; min-width: 0; padding: 11px 2px 11px 0; cursor: pointer; }
+    .keep-title {
+      font-size: 16.5px; font-weight: 600; line-height: 1.45;
+      white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+    }
+    .keep-item.done .keep-title { color: #94a3b8; text-decoration: line-through; }
+    .keep-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+    .keep-item.done .keep-meta { opacity: .65; }
+    .keep-del {
+      flex: 0 0 auto; width: 42px; min-height: 48px; align-self: stretch;
+      border: none; background: transparent; color: #94a3b8;
+      font-size: 16px; font-weight: 700; cursor: pointer; border-radius: 10px;
+    }
+    .keep-del:active { background: var(--danger-bg); color: var(--danger); }
+    .keep-empty {
+      text-align: center; color: var(--muted); font-size: 14.5px;
+      padding: 34px 14px; line-height: 1.6;
+    }
+    .keep-add-row {
+      display: flex; align-items: center; gap: 4px;
+      padding: 3px 10px 3px 10px; border-top: 1px solid #edf1f5;
+    }
+    .keep-add-row:focus-within { box-shadow: inset 0 0 0 2px rgba(44, 62, 80, .12); border-radius: 0 0 16px 16px; }
+    .keep-add-btn {
+      flex: 0 0 auto; width: 44px; height: 44px; padding: 0;
+      border: none; background: transparent; color: var(--primary);
+      font-size: 26px; font-weight: 400; line-height: 1;
+      cursor: pointer; border-radius: 50%;
+    }
+    .keep-add-btn:active { background: #eef2f7; }
+    .keep-add-input {
+      flex: 1 1 auto; min-width: 0; min-height: 44px;
+      border: none; outline: none; background: transparent;
+      padding: 10px 4px; font-size: 16px; color: var(--ink);
+    }
+    .keep-add-input::placeholder { color: #94a3b8; }
+    .keep-hint { font-size: 12px; color: #94a3b8; margin: 8px 6px 0; line-height: 1.5; }
+    .task-edit { padding: 12px; margin: 8px; border: 1.5px solid var(--primary); }
     .task-edit .date-row { margin-bottom: 10px; }
     .task-edit .row-2 { margin-bottom: 0; }
     .task-edit .row-2 > .field { flex: 0 0 108px; }
     .task-edit .field { margin-bottom: 10px; }
     .edit-actions { display: flex; gap: 8px; margin-top: 2px; }
     .edit-actions .btn { flex: 1 1 auto; }
-    .batch-bar {
-      position: fixed; left: 50%; transform: translateX(-50%);
-      bottom: calc(64px + env(safe-area-inset-bottom));
-      width: min(100% - 24px, 616px); z-index: 45;
-      background: #fff; border: 1.5px solid #cbd5e1; border-radius: 14px;
-      box-shadow: 0 6px 18px rgba(15, 23, 42, .18);
-      padding: 8px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-    }
-    .batch-bar .batch-count { font-size: 13px; font-weight: 800; margin-right: auto; }
-    .batch-bar .btn { min-height: 38px; padding: 0 10px; font-size: 13px; border-radius: 999px; }
-    body.batch-mode .sync-bar { display: none; }
-    body.batch-mode main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
 
     /* ---------- Weekly schedule read-only agenda list ---------- */
     .day-plan-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -281,6 +335,33 @@
     .day-plan-empty { margin-top: 6px; font-size: 13.5px; color: var(--muted); }
 
     /* ---------- Kindle activity log ---------- */
+    .board-preview-card { padding: 12px 14px; }
+    .board-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .board-preview-title { font-size: 15px; font-weight: 800; }
+    .board-preview-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+    .preview-refresh-btn {
+      flex: 0 0 auto; min-height: 36px; padding: 0 12px;
+      border: 1.5px solid #cbd5e1; border-radius: 999px; background: #fff;
+      color: #334155; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    .preview-refresh-btn:active { background: #f1f5f9; }
+    .preview-refresh-btn:disabled { opacity: .55; cursor: not-allowed; }
+    .board-preview-box {
+      position: relative; width: 100%; aspect-ratio: 1024 / 758;
+      border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;
+      background: #f8fafc;
+    }
+    .board-preview-rot {
+      position: absolute; top: 50%; left: 50%;
+      width: 74.023%; /* 758 / 1024：旋轉 -90° 後剛好填滿 1024:758 外框 */
+      transform: translate(-50%, -50%) rotate(-90deg);
+      transform-origin: center center;
+    }
+    .board-preview-rot img { display: block; width: 100%; height: auto; }
+    .board-preview-empty {
+      width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+      text-align: center; padding: 16px; color: var(--muted); font-size: 13px; line-height: 1.6;
+    }
     .kindle-log-card { padding: 12px 14px; }
     .kindle-log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
     .kindle-log-title { font-size: 14px; font-weight: 800; }
@@ -413,59 +494,40 @@
     </header>
 
     <main id="main">
-      <!-- ---------- Tab 1: Today's tasks ---------- -->
+      <!-- ---------- Tab 1: Keep-style checklist ---------- -->
       <section id="view-tasks" class="view">
-        <form id="add-form" class="card add-card" autocomplete="off">
-          <div class="date-row">
-            <div class="pill-group" role="group" aria-label="快速選擇日期">
-              <button type="button" class="pill active" id="pill-today" data-quick="today" aria-pressed="true">今天</button>
-              <button type="button" class="pill" id="pill-tomorrow" data-quick="tomorrow" aria-pressed="false">明天</button>
-              <button type="button" class="pill" id="pill-daily" data-quick="daily" aria-pressed="false">每日例行</button>
-            </div>
-            <input type="date" id="task-date" class="date-input" aria-label="日期">
-          </div>
-
-          <div class="row-2">
-            <label class="field">
-              <span class="field-label">科目</span>
-              <select id="task-category">
-                <option value="國語">國語</option>
-                <option value="數學">數學</option>
-                <option value="英語">英語</option>
-                <option value="自然">自然</option>
-                <option value="社會">社會</option>
-                <option value="例行">例行</option>
-                <option value="其他" selected>其他</option>
-              </select>
-            </label>
-            <label class="field field-grow">
-              <span class="field-label">備註（選填）</span>
-              <input type="text" id="task-note" maxlength="200" placeholder="例如：需簽名、20min">
-            </label>
-          </div>
-
-          <label class="field">
-            <span class="field-label">任務內容</span>
-            <textarea id="task-text" rows="2" maxlength="500" placeholder="例如：數學習作 P.35–36" required></textarea>
-          </label>
-
-          <button type="submit" id="add-submit" class="btn btn-primary btn-block">＋ 新增任務</button>
-        </form>
-
-        <div class="list-toolbar">
-          <span class="list-heading">待辦清單</span>
-          <button type="button" id="batch-toggle" class="btn btn-ghost btn-sm" aria-pressed="false">☑ 批次選取</button>
+        <div class="card keep-card">
+          <div id="task-list" class="keep-list" aria-live="polite"></div>
+          <form id="keep-add-form" class="keep-add-row" autocomplete="off">
+            <button type="submit" class="keep-add-btn" aria-label="新增項目">＋</button>
+            <input id="keep-add-input" class="keep-add-input" type="text" maxlength="500" placeholder="新增項目" aria-label="新增待辦項目">
+          </form>
         </div>
-
-        <div id="task-list" class="task-list" aria-live="polite"></div>
-
-        <div id="kindle-log" class="card kindle-log-card" aria-live="polite"></div>
+        <p class="keep-hint">點文字可編輯日期／科目／備註；拖曳左側 ☰ 可調整順序；按 ☐ 標記完成。</p>
       </section>
 
       <!-- ---------- Tab 2: Weekly schedule ---------- -->
       <section id="view-schedule" class="view hidden">
         <p class="section-hint">行程與必帶物品由 DayPilot 自動同步（唯讀，每 15 分鐘更新）；不需手動編輯。</p>
         <div id="schedule-list"></div>
+      </section>
+
+      <!-- ---------- Tab 3: Kindle activity log ---------- -->
+      <section id="view-log" class="view hidden">
+        <div class="card board-preview-card">
+          <div class="board-preview-head">
+            <div>
+              <div class="board-preview-title">看板預覽</div>
+              <div class="board-preview-sub" id="board-preview-sub">最新產圖 board.png</div>
+            </div>
+            <button type="button" id="board-preview-refresh" class="preview-refresh-btn" title="重新取得最新看板圖片">⟳ 重新整理</button>
+          </div>
+          <div id="board-preview-box" class="board-preview-box" aria-live="polite">
+            <div class="board-preview-empty">切換到 LOG 頁面時自動載入最新看板圖片</div>
+          </div>
+        </div>
+        <p class="section-hint">Kindle 每次連網更新看板時回報的時間與電量（最新在上，最多保留 20 筆）。</p>
+        <div id="kindle-log" class="card kindle-log-card" aria-live="polite"></div>
       </section>
     </main>
 
@@ -478,19 +540,15 @@
         <span class="tab-icon" aria-hidden="true">🗓</span>
         <span>每週行程</span>
       </button>
+      <button type="button" class="tab" id="tab-log" data-tab="log">
+        <span class="tab-icon" aria-hidden="true">🕘</span>
+        <span>LOG</span>
+      </button>
       <button type="button" id="sync-btn" class="tab-sync" title="立即觸發 GitHub Actions 重新產圖並更新雲端 board.png">
         <span class="tab-icon" aria-hidden="true">⟳</span>
         <span id="sync-btn-label">立即更新看板</span>
       </button>
     </nav>
-
-    <div id="batch-bar" class="batch-bar hidden" role="region" aria-label="批次操作">
-      <span class="batch-count" id="batch-count">已選取 0 項</span>
-      <button type="button" id="batch-done" class="btn btn-primary">完成</button>
-      <button type="button" id="batch-undone" class="btn btn-ghost">取消完成</button>
-      <button type="button" id="batch-delete" class="btn btn-danger">刪除</button>
-      <button type="button" id="batch-cancel" class="btn btn-ghost">結束</button>
-    </div>
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
@@ -513,13 +571,12 @@
         tasks: [],
         schedule: [],
         kindleLog: [],
-        selectedQuick: 'today', // today | tomorrow | daily | custom
         editingId: '',
-        batchMode: false,
-        selected: {},
         lastSyncAt: 0,
         syncTimer: null,
-        busy: { add: false, sync: false, batch: false, schedule: false }
+        previewLoaded: false,
+        previewLoading: false,
+        busy: { add: false, sync: false, reorder: false }
       };
 
       function $(id) { return document.getElementById(id); }
@@ -529,18 +586,14 @@
         pinError: $('pin-error'), pinSubmit: $('pin-submit'),
         app: $('app'), topbarTitle: $('topbar-title'), todayLabel: $('today-label'),
         todoSummary: $('todo-summary'), logoutBtn: $('logout-btn'),
-        addForm: $('add-form'),
-        pillToday: $('pill-today'), pillTomorrow: $('pill-tomorrow'), pillDaily: $('pill-daily'),
-        taskDate: $('task-date'), taskCategory: $('task-category'), taskNote: $('task-note'),
-        taskText: $('task-text'), addSubmit: $('add-submit'),
+        keepAddForm: $('keep-add-form'), keepAddInput: $('keep-add-input'),
         taskList: $('task-list'), syncBtn: $('sync-btn'), syncBtnLabel: $('sync-btn-label'),
         kindleLog: $('kindle-log'),
-        batchToggle: $('batch-toggle'), batchBar: $('batch-bar'), batchCount: $('batch-count'),
-        batchDone: $('batch-done'), batchUndone: $('batch-undone'),
-        batchDelete: $('batch-delete'), batchCancel: $('batch-cancel'),
+        boardPreviewBox: $('board-preview-box'), boardPreviewSub: $('board-preview-sub'),
+        boardPreviewRefresh: $('board-preview-refresh'),
         scheduleList: $('schedule-list'),
-        tabTasks: $('tab-tasks'), tabSchedule: $('tab-schedule'),
-        viewTasks: $('view-tasks'), viewSchedule: $('view-schedule'),
+        tabTasks: $('tab-tasks'), tabSchedule: $('tab-schedule'), tabLog: $('tab-log'),
+        viewTasks: $('view-tasks'), viewSchedule: $('view-schedule'), viewLog: $('view-log'),
         toast: $('toast')
       };
 
@@ -716,16 +769,11 @@
           state.kindleLog = data.kindleLog || [];
           var alive = {};
           state.tasks.forEach(function (t) { alive[t.id] = true; });
-          Object.keys(state.selected).forEach(function (id) {
-            if (!alive[id]) delete state.selected[id];
-          });
           if (state.editingId && !alive[state.editingId]) state.editingId = '';
-          syncDateInput();
           renderHeader();
           renderTasks();
           renderSchedule();
           renderKindleLog();
-          updateBatchUI();
           updateSyncUI();
           if (state.lastSyncAt && Date.now() - state.lastSyncAt < SYNC_COOLDOWN_MS) {
             startSyncCountdown();
@@ -746,195 +794,48 @@
         els.todoSummary.textContent = total > 0 ? ('已完成 ' + done + ' / ' + total) : '';
       }
 
-      /* ---------------- quick date pills ---------------- */
-      function clearPillActive() {
-        [els.pillToday, els.pillTomorrow, els.pillDaily].forEach(function (btn) {
-          btn.classList.remove('active');
-          btn.setAttribute('aria-pressed', 'false');
-        });
-      }
-
-      function syncDateInput() {
-        if (state.selectedQuick === 'daily') {
-          els.taskDate.disabled = true;
-          if (state.today) els.taskDate.value = state.today;
-          return;
-        }
-        els.taskDate.disabled = false;
-        if (state.selectedQuick === 'today' && state.today) {
-          els.taskDate.value = state.today;
-        } else if (state.selectedQuick === 'tomorrow' && state.today) {
-          els.taskDate.value = addDays(state.today, 1);
-        }
-      }
-
-      function setQuick(quick) {
-        state.selectedQuick = quick;
-        clearPillActive();
-        if (quick === 'daily') {
-          els.pillDaily.classList.add('active');
-          els.pillDaily.setAttribute('aria-pressed', 'true');
-          els.taskDate.disabled = true;
-          if (state.today) els.taskDate.value = state.today;
-          if (els.taskCategory.value !== '例行') els.taskCategory.value = '例行';
-        } else {
-          var pill = quick === 'tomorrow' ? els.pillTomorrow : els.pillToday;
-          pill.classList.add('active');
-          pill.setAttribute('aria-pressed', 'true');
-          els.taskDate.disabled = false;
-          if (state.today) {
-            els.taskDate.value = quick === 'tomorrow' ? addDays(state.today, 1) : state.today;
-          }
-          if (els.taskCategory.value === '例行') {
-            var last = storageGet(LAST_CATEGORY_KEY);
-            els.taskCategory.value = (last && CATEGORIES.indexOf(last) !== -1 && last !== '例行') ? last : '其他';
-          }
-        }
-      }
-
-      els.pillToday.addEventListener('click', function () { setQuick('today'); });
-      els.pillTomorrow.addEventListener('click', function () { setQuick('tomorrow'); });
-      els.pillDaily.addEventListener('click', function () { setQuick('daily'); });
-      els.taskDate.addEventListener('change', function () {
-        state.selectedQuick = 'custom';
-        clearPillActive();
-      });
-      els.taskCategory.addEventListener('change', function () {
-        if (els.taskCategory.value !== '例行') {
-          storageSet(LAST_CATEGORY_KEY, els.taskCategory.value);
-        }
-      });
-
-      /* ---------------- add task ---------------- */
-      els.addForm.addEventListener('submit', function (ev) {
+      /* ---------------- Keep-style quick add ---------------- */
+      els.keepAddForm.addEventListener('submit', function (ev) {
         ev.preventDefault();
         if (state.busy.add) return;
 
-        var task = els.taskText.value.trim();
+        var task = els.keepAddInput.value.trim();
         if (!task) {
-          toast('請輸入任務內容', true);
-          try { els.taskText.focus(); } catch (e) { /* ignore */ }
+          toast('請輸入項目內容', true);
+          try { els.keepAddInput.focus(); } catch (e) { /* ignore */ }
           return;
         }
 
-        var dateValue;
-        if (state.selectedQuick === 'daily') {
-          dateValue = 'DAILY';
-        } else {
-          dateValue = els.taskDate.value || state.today;
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
-            toast('請選擇有效日期', true);
-            return;
-          }
-        }
-
         var payload = {
-          date: dateValue,
-          category: els.taskCategory.value,
+          date: state.today || '',
+          category: '其他',
           task: task,
-          note: els.taskNote.value.trim()
+          note: ''
         };
 
         state.busy.add = true;
-        els.addSubmit.disabled = true;
-        els.addSubmit.textContent = '新增中…';
-
         api('addTask', payload).then(function () {
-          els.taskText.value = '';
-          els.taskNote.value = '';
-          if (payload.category !== '例行') storageSet(LAST_CATEGORY_KEY, payload.category);
-          toast('已新增任務');
+          els.keepAddInput.value = '';
+          toast('已新增項目');
           return loadBoardData();
         }).catch(function (err) {
           if (!isUnauthorized(err.message)) toast(err.message || '新增失敗', true);
         }).then(function () {
           state.busy.add = false;
-          els.addSubmit.disabled = false;
-          els.addSubmit.textContent = '＋ 新增任務';
+          try { els.keepAddInput.focus(); } catch (e) { /* ignore */ }
         });
       });
 
-      /* ---------------- task list / edit / batch ---------------- */
-      function selectedTaskIds() {
-        return Object.keys(state.selected).filter(function (id) { return state.selected[id]; });
-      }
+      /* ---------------- Keep-style checklist ---------------- */
+      var dragTaskEl = null;
+      var dragPointerId = null;
+      var dragStartIds = [];
 
-      function updateBatchUI() {
-        var active = !!state.batchMode;
-        document.body.classList.toggle('batch-mode', active);
-        els.batchBar.classList.toggle('hidden', !active);
-        els.batchToggle.classList.toggle('active', active);
-        els.batchToggle.setAttribute('aria-pressed', active ? 'true' : 'false');
-        els.batchToggle.textContent = active ? '結束批次選取' : '☑ 批次選取';
-        var n = selectedTaskIds().length;
-        els.batchCount.textContent = '已選取 ' + n + ' 項';
-        [els.batchDone, els.batchUndone, els.batchDelete].forEach(function (btn) {
-          btn.disabled = n === 0 || !!state.busy.batch;
-        });
-        els.batchCancel.disabled = !!state.busy.batch;
-      }
-
-      function toggleSelectTask(t) {
-        if (state.busy.batch) return;
-        if (state.selected[t.id]) delete state.selected[t.id];
-        else state.selected[t.id] = true;
-        renderTasks();
-        updateBatchUI();
-      }
-
-      function exitBatchMode() {
-        state.batchMode = false;
-        state.selected = {};
-        state.busy.batch = false;
-        renderTasks();
-        updateBatchUI();
-      }
-
-      function runBatch(kind) {
-        if (state.busy.batch) return;
-        var ids = selectedTaskIds();
-        if (!ids.length) {
-          toast('請先點選要處理的任務', true);
-          return;
-        }
-        var byId = {};
-        state.tasks.forEach(function (t) { byId[t.id] = t; });
-        var targets = ids.map(function (id) { return byId[id]; })
-          .filter(function (t) { return !!t; });
-        if (kind === 'delete') {
-          if (!window.confirm('確定要刪除選取的 ' + targets.length + ' 項任務嗎？')) return;
-        } else {
-          var want = kind === 'done';
-          targets = targets.filter(function (t) { return t.done !== want; });
-          if (!targets.length) {
-            toast('所選任務已經都是' + (want ? '完成' : '未完成') + '狀態');
-            return;
-          }
-        }
-        if (!targets.length) return;
-
-        state.busy.batch = true;
-        updateBatchUI();
-        var calls = targets.map(function (t) {
-          if (kind === 'delete') return api('deleteTask', t.id);
-          return api('toggleTask', t.id, kind === 'done');
-        });
-        Promise.all(calls).then(function () {
-          var msg;
-          if (kind === 'delete') msg = '已刪除 ' + targets.length + ' 項任務';
-          else if (kind === 'done') msg = '已完成 ' + targets.length + ' 項任務';
-          else msg = '已取消完成 ' + targets.length + ' 項任務';
-          state.busy.batch = false;
-          state.batchMode = false;
-          state.selected = {};
-          toast(msg);
-          return loadBoardData();
-        }).catch(function (err) {
-          state.busy.batch = false;
-          updateBatchUI();
-          if (!isUnauthorized(err.message)) toast(err.message || '批次操作失敗', true);
-          return loadBoardData();
-        });
+      function currentDomTaskIds() {
+        var nodes = els.taskList.querySelectorAll('.keep-item');
+        var ids = [];
+        for (var i = 0; i < nodes.length; i++) ids.push(nodes[i].dataset.id);
+        return ids;
       }
 
       function renderTasks() {
@@ -943,96 +844,57 @@
 
         if (!state.tasks.length) {
           var empty = document.createElement('div');
-          empty.className = 'empty';
-          empty.textContent = '目前沒有作業或待辦，好好休息一下！';
+          empty.className = 'keep-empty';
+          empty.textContent = '目前沒有待辦事項\n在下方輸入即可新增';
           list.appendChild(empty);
           return;
         }
 
-        var groups = [
-          { key: 'overdue', title: '逾期', cls: 'overdue', items: [] },
-          { key: 'today', title: '今天', cls: '', items: [] },
-          { key: 'daily', title: '每日例行', cls: '', items: [] },
-          { key: 'upcoming', title: '未來', cls: '', items: [] }
-        ];
-        var byKey = { overdue: groups[0], today: groups[1], daily: groups[2], upcoming: groups[3] };
-
         state.tasks.forEach(function (t) {
-          var key;
-          if (t.date === 'DAILY') key = 'daily';
-          else if (t.overdue) key = 'overdue';
-          else if (t.date === state.today) key = 'today';
-          else key = 'upcoming';
-          byKey[key].items.push(t);
-        });
-
-        groups.forEach(function (g) {
-          if (!g.items.length) return;
-
-          var undoneCount = 0;
-          g.items.forEach(function (t) { if (!t.done) undoneCount++; });
-
-          var heading = document.createElement('div');
-          heading.className = 'group-title' + (g.cls ? ' ' + g.cls : '');
-          var nameSpan = document.createElement('span');
-          nameSpan.textContent = g.title;
-          var countSpan = document.createElement('span');
-          countSpan.className = 'group-count';
-          countSpan.textContent = undoneCount + ' / ' + g.items.length;
-          heading.appendChild(nameSpan);
-          heading.appendChild(countSpan);
-          list.appendChild(heading);
-
-          var sorted = g.items.slice().sort(function (a, b) {
-            if (a.done !== b.done) return a.done ? 1 : -1;
-            if (g.key === 'upcoming' && a.date !== b.date) return a.date < b.date ? -1 : 1;
-            return 0;
-          });
-          sorted.forEach(function (t) {
-            if (state.editingId === t.id) list.appendChild(buildTaskEditItem(t));
-            else list.appendChild(buildTaskItem(t));
-          });
+          if (state.editingId === t.id) list.appendChild(buildTaskEditItem(t));
+          else list.appendChild(buildKeepItem(t));
         });
       }
 
-      function buildTaskItem(t) {
-        var selected = !!state.selected[t.id];
+      function buildKeepItem(t) {
         var item = document.createElement('div');
-        item.className = 'task-item' + (t.done ? ' done' : '') + (selected ? ' selected' : '');
+        item.className = 'keep-item' + (t.done ? ' done' : '');
         item.dataset.id = t.id;
+
+        var drag = document.createElement('button');
+        drag.type = 'button';
+        drag.className = 'keep-drag';
+        drag.setAttribute('aria-label', '拖曳重新排序：' + t.task);
+        drag.title = '拖曳重新排序（也可用 ↑ ↓ 鍵）';
+        drag.textContent = '☰';
+        drag.addEventListener('pointerdown', function (ev) { startTaskDrag(ev, t, item, drag); });
+        drag.addEventListener('keydown', function (ev) { onTaskDragKey(ev, item); });
+        item.appendChild(drag);
 
         var check = document.createElement('button');
         check.type = 'button';
-        check.className = 'task-check';
+        check.className = 'keep-check';
         check.setAttribute('role', 'checkbox');
-        if (state.batchMode) {
-          check.setAttribute('aria-checked', selected ? 'true' : 'false');
-          check.setAttribute('aria-label', (selected ? '取消選取：' : '選取任務：') + t.task);
-          check.addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            toggleSelectTask(t);
-          });
-        } else {
-          check.setAttribute('aria-checked', t.done ? 'true' : 'false');
-          check.setAttribute('aria-label', (t.done ? '標記為未完成：' : '標記為已完成：') + t.task);
-          check.addEventListener('click', function () { onToggleTask(t); });
-        }
+        check.setAttribute('aria-checked', t.done ? 'true' : 'false');
+        check.setAttribute('aria-label', (t.done ? '標記為未完成：' : '標記為已完成：') + t.task);
+        check.addEventListener('click', function () { onToggleTask(t); });
         var box = document.createElement('span');
         box.className = 'box';
         check.appendChild(box);
         item.appendChild(check);
 
         var body = document.createElement('div');
-        body.className = 'task-body';
+        body.className = 'keep-body';
+        body.title = '點一下編輯';
+        body.addEventListener('click', function () { startEditTask(t.id); });
 
         var title = document.createElement('div');
-        title.className = 'task-title';
+        title.className = 'keep-title';
         title.textContent = t.task;
         body.appendChild(title);
 
         var meta = document.createElement('div');
-        meta.className = 'task-meta';
-
+        meta.className = 'keep-meta';
         if (t.category) {
           var cat = document.createElement('span');
           cat.className = 'chip chip-cat';
@@ -1054,34 +916,119 @@
         if (meta.childNodes.length) body.appendChild(meta);
         item.appendChild(body);
 
-        if (!state.batchMode) {
-          var edit = document.createElement('button');
-          edit.type = 'button';
-          edit.className = 'task-del task-edit-btn';
-          edit.setAttribute('aria-label', '編輯任務：' + t.task);
-          edit.textContent = '✎';
-          edit.addEventListener('click', function () { startEditTask(t.id); });
-          item.appendChild(edit);
-
-          var del = document.createElement('button');
-          del.type = 'button';
-          del.className = 'task-del';
-          del.setAttribute('aria-label', '刪除任務：' + t.task);
-          del.textContent = '✕';
-          del.addEventListener('click', function () { onDeleteTask(t); });
-          item.appendChild(del);
-        } else {
-          item.addEventListener('click', function (ev) {
-            if (ev.target && ev.target.closest && ev.target.closest('button')) return;
-            toggleSelectTask(t);
-          });
-        }
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'keep-del';
+        del.setAttribute('aria-label', '刪除項目：' + t.task);
+        del.title = '刪除';
+        del.textContent = '✕';
+        del.addEventListener('click', function () { onDeleteTask(t); });
+        item.appendChild(del);
 
         return item;
       }
 
+      function startTaskDrag(ev, t, item, handle) {
+        if (state.editingId || state.busy.reorder) return;
+        if (ev.button !== undefined && ev.button !== 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        dragTaskEl = item;
+        dragPointerId = ev.pointerId;
+        dragStartIds = currentDomTaskIds();
+        item.classList.add('dragging');
+        document.body.classList.add('keep-dragging');
+        try { handle.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+        document.addEventListener('pointermove', onTaskDragMove);
+        document.addEventListener('pointerup', onTaskDragEnd);
+        document.addEventListener('pointercancel', onTaskDragEnd);
+      }
+
+      function onTaskDragMove(ev) {
+        if (!dragTaskEl || ev.pointerId !== dragPointerId) return;
+        ev.preventDefault();
+        var list = els.taskList;
+        var siblings = list.querySelectorAll('.keep-item');
+        var target = null;
+        for (var i = 0; i < siblings.length; i++) {
+          var el = siblings[i];
+          if (el === dragTaskEl) continue;
+          var rect = el.getBoundingClientRect();
+          if (ev.clientY < rect.top + rect.height / 2) {
+            target = el;
+            break;
+          }
+        }
+        if (target) {
+          if (dragTaskEl.nextElementSibling !== target) list.insertBefore(dragTaskEl, target);
+        } else if (list.lastElementChild !== dragTaskEl) {
+          list.appendChild(dragTaskEl);
+        }
+        var edge = 72;
+        if (ev.clientY < edge) window.scrollBy(0, -12);
+        else if (ev.clientY > window.innerHeight - edge) window.scrollBy(0, 12);
+      }
+
+      function onTaskDragEnd(ev) {
+        if (!dragTaskEl) return;
+        if (ev && ev.pointerId !== undefined && ev.pointerId !== dragPointerId) return;
+        document.removeEventListener('pointermove', onTaskDragMove);
+        document.removeEventListener('pointerup', onTaskDragEnd);
+        document.removeEventListener('pointercancel', onTaskDragEnd);
+        dragTaskEl.classList.remove('dragging');
+        document.body.classList.remove('keep-dragging');
+        dragTaskEl = null;
+        dragPointerId = null;
+        persistTaskOrder(dragStartIds);
+      }
+
+      function onTaskDragKey(ev, item) {
+        if (state.editingId || state.busy.reorder) return;
+        if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+        ev.preventDefault();
+        var before = currentDomTaskIds();
+        if (ev.key === 'ArrowUp' && item.previousElementSibling) {
+          els.taskList.insertBefore(item, item.previousElementSibling);
+        } else if (ev.key === 'ArrowDown' && item.nextElementSibling) {
+          els.taskList.insertBefore(item.nextElementSibling, item);
+        } else {
+          return;
+        }
+        persistTaskOrder(before);
+        try { item.querySelector('.keep-drag').focus(); } catch (e) { /* ignore */ }
+      }
+
+      function persistTaskOrder(previousIds) {
+        var ids = currentDomTaskIds();
+        if (!ids.length) return;
+        if (previousIds && ids.join('\n') === previousIds.join('\n')) return;
+        if (state.busy.reorder) return;
+
+        var byId = {};
+        state.tasks.forEach(function (t) { byId[t.id] = t; });
+        var ordered = [];
+        ids.forEach(function (id) {
+          if (byId[id]) { ordered.push(byId[id]); delete byId[id]; }
+        });
+        state.tasks.forEach(function (t) {
+          if (byId[t.id]) ordered.push(t);
+        });
+        state.tasks = ordered;
+
+        state.busy.reorder = true;
+        api('reorderTasks', ids).then(function () {
+          toast('已儲存順序');
+          return loadBoardData();
+        }).catch(function (err) {
+          if (!isUnauthorized(err.message)) toast(err.message || '排序儲存失敗', true);
+          return loadBoardData();
+        }).then(function () {
+          state.busy.reorder = false;
+        });
+      }
+
       function startEditTask(id) {
-        if (state.batchMode) return;
+        if (state.busy.reorder) return;
         state.editingId = id;
         renderTasks();
         var form = els.taskList.querySelector('form.task-edit');
@@ -1302,20 +1249,73 @@
         });
       }
 
-      els.batchToggle.addEventListener('click', function () {
-        if (state.busy.batch) return;
-        state.batchMode = !state.batchMode;
-        state.selected = {};
-        state.editingId = '';
-        renderTasks();
-        updateBatchUI();
+      /* ---------------- LOG: board.png 預覽 ---------------- */
+      function showBoardPreviewMessage(text) {
+        var box = els.boardPreviewBox;
+        box.textContent = '';
+        var empty = document.createElement('div');
+        empty.className = 'board-preview-empty';
+        empty.textContent = text;
+        box.appendChild(empty);
+      }
+
+      function renderBoardPreview(data) {
+        var box = els.boardPreviewBox;
+        box.textContent = '';
+        var rot = document.createElement('div');
+        rot.className = 'board-preview-rot';
+        var img = document.createElement('img');
+        img.alt = 'Kindle 看板預覽';
+        img.decoding = 'async';
+        img.src = 'data:' + (data.contentType || 'image/png') + ';base64,' + data.imageBase64;
+        rot.appendChild(img);
+        box.appendChild(rot);
+
+        var parts = ['最新產圖 board.png'];
+        var size = Number(data.size);
+        if (isFinite(size) && size > 0) parts.push(Math.round(size / 1024) + ' KB');
+        if (data.fetchedAtMs) parts.push('取得 ' + formatTimestamp(data.fetchedAtMs));
+        els.boardPreviewSub.textContent = parts.join(' · ');
+      }
+
+      function loadBoardPreview(force) {
+        if (state.previewLoading) return;
+        state.previewLoading = true;
+        els.boardPreviewRefresh.disabled = true;
+        els.boardPreviewRefresh.textContent = '載入中…';
+        var hadImage = !!els.boardPreviewBox.querySelector('img');
+        if (!hadImage) {
+          els.boardPreviewSub.textContent = '正在載入最新看板圖片…';
+          showBoardPreviewMessage('正在載入最新看板圖片…');
+        } else {
+          els.boardPreviewSub.textContent = '正在重新取得最新看板圖片…';
+        }
+
+        api('getBoardPreview', !!force).then(function (data) {
+          if (!data || !data.imageBase64) throw new Error('看板預覽為空');
+          renderBoardPreview(data);
+          state.previewLoaded = true;
+        }).catch(function (err) {
+          if (!isUnauthorized(err.message)) {
+            var msg = err.message || '無法取得看板預覽';
+            if (hadImage) {
+              toast('看板預覽更新失敗：' + msg, true);
+              els.boardPreviewSub.textContent = '最新產圖 board.png（更新失敗）';
+            } else {
+              els.boardPreviewSub.textContent = '無法取得看板預覽';
+              showBoardPreviewMessage(msg);
+            }
+          }
+        }).then(function () {
+          state.previewLoading = false;
+          els.boardPreviewRefresh.disabled = false;
+          els.boardPreviewRefresh.textContent = '⟳ 重新整理';
+        });
+      }
+
+      els.boardPreviewRefresh.addEventListener('click', function () {
+        loadBoardPreview(true);
       });
-      els.batchCancel.addEventListener('click', function () {
-        if (!state.busy.batch) exitBatchMode();
-      });
-      els.batchDone.addEventListener('click', function () { runBatch('done'); });
-      els.batchUndone.addEventListener('click', function () { runBatch('undone'); });
-      els.batchDelete.addEventListener('click', function () { runBatch('delete'); });
 
       /* ---------------- Kindle activity log（最近 20 筆回報） ---------------- */
       function renderKindleLog() {
@@ -1568,33 +1568,34 @@
       /* ---------------- tabs ---------------- */
       function switchTab(tab) {
         var isTasks = tab === 'tasks';
-        if (!isTasks) {
-          if (state.batchMode) exitBatchMode();
-          if (state.editingId) { state.editingId = ''; renderTasks(); }
-        }
+        var isSchedule = tab === 'schedule';
+        var isLog = tab === 'log';
+        if (!isTasks && state.editingId) { state.editingId = ''; renderTasks(); }
         els.viewTasks.classList.toggle('hidden', !isTasks);
-        els.viewSchedule.classList.toggle('hidden', isTasks);
-        els.tabTasks.classList.toggle('active', isTasks);
-        els.tabSchedule.classList.toggle('active', !isTasks);
-        if (isTasks) {
-          els.tabTasks.setAttribute('aria-current', 'page');
-          els.tabSchedule.removeAttribute('aria-current');
-        } else {
-          els.tabSchedule.setAttribute('aria-current', 'page');
-          els.tabTasks.removeAttribute('aria-current');
+        els.viewSchedule.classList.toggle('hidden', !isSchedule);
+        els.viewLog.classList.toggle('hidden', !isLog);
+        [
+          [els.tabTasks, isTasks],
+          [els.tabSchedule, isSchedule],
+          [els.tabLog, isLog]
+        ].forEach(function (pair) {
+          pair[0].classList.toggle('active', pair[1]);
+          if (pair[1]) pair[0].setAttribute('aria-current', 'page');
+          else pair[0].removeAttribute('aria-current');
+        });
+        els.topbarTitle.textContent = isTasks ? '待辦事項' : (isSchedule ? '每週行程' : 'LOG');
+        if (isLog) {
+          renderKindleLog();
+          if (!state.previewLoaded) loadBoardPreview(false);
         }
-        els.topbarTitle.textContent = isTasks ? '待辦事項' : '每週行程';
         window.scrollTo(0, 0);
       }
       els.tabTasks.addEventListener('click', function () { switchTab('tasks'); });
       els.tabSchedule.addEventListener('click', function () { switchTab('schedule'); });
+      els.tabLog.addEventListener('click', function () { switchTab('log'); });
 
       /* ---------------- boot ---------------- */
       function init() {
-        var savedCategory = storageGet(LAST_CATEGORY_KEY);
-        if (savedCategory && CATEGORIES.indexOf(savedCategory) !== -1 && savedCategory !== '例行') {
-          els.taskCategory.value = savedCategory;
-        }
         var savedPin = storageGet(PIN_KEY) || '';
         if (!savedPin) {
           showGate('');

@@ -18,8 +18,8 @@
  *                       <WEB_APP_URL>?action=csv&sheet=schedule&key=<CSV_TOKEN>
  *                       <WEB_APP_URL>?action=report&key=<CSV_TOKEN>&bat=<0-100>
  *                       <WEB_APP_URL>?action=status&key=<CSV_TOKEN>
- *   GH_TOKEN          選配，GitHub PAT（看板儲存庫 Actions: read and write），供「立即更新看板」按鈕使用
- *   GH_REPO           選配，owner/repo（看板專案所在的 GitHub 儲存庫）
+ *   GH_TOKEN          選配，GitHub PAT（看板儲存庫 Actions: read and write），供「立即更新看板」按鈕使用；LOG 頁看板預覽也會使用（無 Contents 權限時自動退回公開讀取）
+ *   GH_REPO           選配，owner/repo（看板專案所在的 GitHub 儲存庫）；「立即更新看板」與 LOG 頁看板預覽使用
  *   GH_WORKFLOW_ID    選配，workflow 檔名或 ID，預設 kindle-board.yml
  *   GH_REF            選配，dispatch 要執行的分支，預設 main
  *
@@ -31,6 +31,9 @@
 
 var CODE_TZ_ = 'Asia/Taipei';
 var CODE_KINDLE_LOG_LIMIT_ = 20;
+var CODE_BOARD_PREVIEW_CACHE_KEY_ = 'CODE_BOARD_PREVIEW_V1';
+var CODE_BOARD_PREVIEW_CACHE_TTL_ = 300;
+var CODE_BOARD_PREVIEW_CACHE_MAX_CHARS_ = 90000;
 var CODE_TASKS_SHEET_ = 'Tasks';
 var CODE_SCHEDULE_SHEET_ = 'Schedule';
 var CODE_CATEGORIES_ = ['國語', '數學', '英語', '自然', '社會', '例行', '其他'];
@@ -119,7 +122,6 @@ function getBoardData(pin) {
       } else {
         var key = codeParseDateKey_(t.date);
         if (key === null) continue;                 // 無法解析的日期不顯示
-        if (key > todayKey) continue;               // 未來日期不顯示
         if (key < todayKey && t.done) continue;     // 昨日以前已完成不顯示
         overdue = (key < todayKey) && !t.done;
       }
@@ -134,16 +136,7 @@ function getBoardData(pin) {
       });
     }
 
-    tasks.sort(function (a, b) {
-      if (a.done !== b.done) return a.done ? 1 : -1;
-      var ra = codeTaskRank_(a, todayKey);
-      var rb = codeTaskRank_(b, todayKey);
-      if (ra !== rb) return ra - rb;
-      var ka = codeParseDateKey_(a.date) || 0;
-      var kb = codeParseDateKey_(b.date) || 0;
-      return ka - kb; // 逾期：舊→新；未來：近→遠
-    });
-
+    // 維持 Sheets 列順序（Keep 式單頁清單可由 reorderTasks 自訂順序）；不在此自動排序。
     return ok_({
       today: today,
       tasks: tasks,
@@ -327,6 +320,72 @@ function toggleTask(pin, id, done) {
         }
       }
       throw new Error('找不到任務（可能已被刪除）');
+    });
+
+    return ok_(result);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 依 ids 陣列重新排列 Tasks 工作表中指定任務列的相對順序（Keep 式清單拖曳排序）。
+ * 只搬動 ids 指定的列，其餘列（含未來/其他任務）位置不變；內容與 done 狀態一併保留。
+ */
+function reorderTasks(pin, ids) {
+  try {
+    assertPin_(pin);
+    if (!Array.isArray(ids)) throw new Error('參數錯誤');
+    var clean = [];
+    var seen = {};
+    for (var i = 0; i < ids.length; i++) {
+      var id = String(ids[i] === null || ids[i] === undefined ? '' : ids[i]).trim();
+      if (!id || seen[id]) continue;
+      seen[id] = true;
+      clean.push(id);
+      if (clean.length > 500) throw new Error('一次最多排列 500 項');
+    }
+    if (!clean.length) throw new Error('缺少任務 id');
+
+    var result = withScriptLock_(function () {
+      var sheet = getTasksSheet_();
+      var col = codeTasksHeaderColumns_(sheet);
+      var lastRow = sheet.getLastRow();
+      if (lastRow < 2) throw new Error('找不到任務');
+      var lastCol = Math.max(sheet.getLastColumn(), 1);
+      var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+
+      var rowById = {};
+      for (var r = 0; r < values.length; r++) {
+        var idVal = String(values[r][col.id] === null || values[r][col.id] === undefined ? '' : values[r][col.id]).trim();
+        if (idVal && seen[idVal] && rowById[idVal] === undefined) rowById[idVal] = r;
+      }
+      var positions = [];
+      var rowsInOrder = [];
+      for (var k = 0; k < clean.length; k++) {
+        var idx = rowById[clean[k]];
+        if (idx === undefined) continue;
+        positions.push(idx);
+        rowsInOrder.push(values[idx].slice());
+      }
+      if (positions.length < 2) {
+        return { reordered: 0, ids: clean };
+      }
+      positions.sort(function (a, b) { return a - b; });
+      var newValues = values.map(function (row) { return row.slice(); });
+      for (var p = 0; p < positions.length; p++) {
+        newValues[positions[p]] = rowsInOrder[p];
+      }
+      var changed = false;
+      for (var r2 = 0; r2 < values.length; r2++) {
+        if (JSON.stringify(values[r2]) !== JSON.stringify(newValues[r2])) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return { reordered: 0, ids: clean };
+      sheet.getRange(2, 1, lastRow - 1, lastCol).setValues(newValues);
+      return { reordered: positions.length, ids: clean };
     });
 
     return ok_(result);
@@ -573,6 +632,112 @@ function updateScheduleItemsWeek(pin, rows) {
     return ok_(saved);
   } catch (err) {
     return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 取得目前線上 board.png 縮圖預覽（base64），供 GAS 中控台 LOG 頁面顯示。
+ * 透過 GitHub Contents API 讀取 board-assets 分支的 kindle/<16碼>/board.png，
+ * 不在前端暴露圖檔路徑；成功結果暫存 CacheService 5 分鐘，force=true 可強制重抓。
+ * 需要指令碼屬性 GH_REPO；GH_TOKEN 有 Contents 權限時會一併使用（沒有也能讀公開儲存庫）。
+ */
+function getBoardPreview(pin, force) {
+  try {
+    assertPin_(pin);
+    var props = getScriptProps_();
+    var cache = null;
+    try {
+      cache = (typeof CacheService !== 'undefined' && CacheService) ? CacheService.getScriptCache() : null;
+    } catch (e) {
+      cache = null;
+    }
+    if (cache && !force) {
+      var cached = cache.get(CODE_BOARD_PREVIEW_CACHE_KEY_);
+      if (cached) {
+        try { return ok_(JSON.parse(cached)); } catch (e) { /* ignore corrupt cache */ }
+      }
+    }
+    var data = codeFetchBoardPreview_(props);
+    if (cache) {
+      try {
+        var encoded = JSON.stringify(data);
+        if (encoded.length <= CODE_BOARD_PREVIEW_CACHE_MAX_CHARS_) {
+          cache.put(CODE_BOARD_PREVIEW_CACHE_KEY_, encoded, CODE_BOARD_PREVIEW_CACHE_TTL_);
+        }
+      } catch (e) { /* cache is best-effort */ }
+    }
+    return ok_(data);
+  } catch (err) {
+    return fail_(errMessage_(err));
+  }
+}
+
+function codeFetchBoardPreview_(props) {
+  var repoRaw = props.getProperty('GH_REPO');
+  if (!repoRaw) throw new Error('尚未設定 GH_REPO 指令碼屬性，無法取得看板預覽');
+  var m = String(repoRaw).trim().match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (!m) throw new Error('GH_REPO 格式須為 owner/repo');
+  var token = props.getProperty('GH_TOKEN') || '';
+  var base = 'https://api.github.com/repos/' + encodeURIComponent(m[1]) + '/' + encodeURIComponent(m[2]);
+  var list = codeGithubFetchJson_(base + '/contents/kindle?ref=board-assets', token);
+  if (!Array.isArray(list)) throw new Error('GitHub 回傳格式異常（找不到看板目錄）');
+  var dir = '';
+  for (var i = 0; i < list.length; i++) {
+    var entry = list[i];
+    if (entry && entry.type === 'dir' && /^[A-Za-z0-9]{16}$/.test(String(entry.name || ''))) {
+      dir = String(entry.name);
+      break;
+    }
+  }
+  if (!dir) throw new Error('board-assets 分支找不到看板圖片');
+  var file = codeGithubFetchJson_(base + '/contents/kindle/' + encodeURIComponent(dir) + '/board.png?ref=board-assets', token);
+  if (!file || file.encoding !== 'base64' || typeof file.content !== 'string') {
+    throw new Error('GitHub 回傳格式異常（讀不到 board.png）');
+  }
+  var b64 = file.content.replace(/\s+/g, '');
+  if (!b64) throw new Error('看板圖片內容為空');
+  return {
+    imageBase64: b64,
+    contentType: 'image/png',
+    size: Number(file.size) || 0,
+    sha: String(file.sha || ''),
+    fetchedAtMs: Date.now()
+  };
+}
+
+function codeGithubFetchJson_(url, token) {
+  function request(useAuth) {
+    var headers = {
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'kindle-homework-board-gas'
+    };
+    if (useAuth && token) headers['Authorization'] = 'Bearer ' + token;
+    return UrlFetchApp.fetch(url, {
+      method: 'get',
+      headers: headers,
+      muteHttpExceptions: true
+    });
+  }
+  var res = request(!!token);
+  var code = res.getResponseCode();
+  if ((code === 401 || code === 403) && token) {
+    // GH_TOKEN 可能只有 Actions 權限；公開儲存庫改以匿名讀取
+    res = request(false);
+    code = res.getResponseCode();
+  }
+  if (code !== 200) {
+    var body = '';
+    try { body = res.getContentText() || ''; } catch (e) { body = ''; }
+    if (body.length > 160) body = body.slice(0, 160) + '…';
+    throw new Error('GitHub API 回應 ' + code + (body ? '：' + body : ''));
+  }
+  var text = '';
+  try { text = res.getContentText() || ''; } catch (e) { text = ''; }
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error('GitHub API 回傳非 JSON');
   }
 }
 

@@ -867,6 +867,119 @@ function testKindleReportLogRingBuffer() {
   assert.strictEqual(bad.error, 'Unauthorized');
 }
 
+/* ---------- 8. Keep 清單拖曳排序（reorderTasks） ---------- */
+
+function testReorderTasks() {
+  const tasksSheet = new FakeSheet('Tasks', [
+    ['id', 'date', 'category', 'task', 'note', 'done'],
+    ['dp_a', '2026-12-27', '國語', 'A', 'note A', false],
+    ['dp_b', '2026-12-28', '數學', 'B', '', true],
+    ['', '', '', '', '', false],
+    ['dp_c', 'DAILY', '例行', 'C', '', false],
+    ['dp_d', '2026-12-29', '其他', 'D', '', false]
+  ]);
+  const ctx = makeContext({ sheets: { Tasks: tasksSheet }, props: { APP_PIN: '2224' } });
+
+  const badPin = JSON.parse(JSON.stringify(ctx.reorderTasks('0000', ['dp_a', 'dp_b'])));
+  assert.strictEqual(badPin.ok, false);
+  assert.strictEqual(badPin.error, 'Unauthorized');
+  const badArg = JSON.parse(JSON.stringify(ctx.reorderTasks('2224', 'dp_a')));
+  assert.strictEqual(badArg.ok, false);
+
+  const res = JSON.parse(JSON.stringify(ctx.reorderTasks('2224', ['dp_d', 'dp_a', 'dp_c'])));
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.strictEqual(res.data.reordered, 3);
+  // 只搬指定列：A/C/D 依 d→a→c 排在原本 A/C/D 的位置，B 與空白列不動
+  assert.strictEqual(JSON.stringify(tasksSheet.rows[1]), JSON.stringify(['dp_d', '2026-12-29', '其他', 'D', '', false]));
+  assert.strictEqual(JSON.stringify(tasksSheet.rows[2]), JSON.stringify(['dp_b', '2026-12-28', '數學', 'B', '', true]));
+  assert.strictEqual(JSON.stringify(tasksSheet.rows[3]), JSON.stringify(['', '', '', '', '', false]));
+  assert.strictEqual(JSON.stringify(tasksSheet.rows[4]), JSON.stringify(['dp_a', '2026-12-27', '國語', 'A', 'note A', false]));
+  assert.strictEqual(JSON.stringify(tasksSheet.rows[5]), JSON.stringify(['dp_c', 'DAILY', '例行', 'C', '', false]));
+
+  // 相同順序不重寫（reordered 0）
+  const resSame = JSON.parse(JSON.stringify(ctx.reorderTasks('2224', ['dp_d', 'dp_a', 'dp_c'])));
+  assert.strictEqual(resSame.ok, true);
+  assert.strictEqual(resSame.data.reordered, 0);
+
+  // 忽略不存在的 id，重複 id 去重，done 狀態隨列搬動
+  const res2 = JSON.parse(JSON.stringify(ctx.reorderTasks('2224', ['dp_a', 'missing', 'dp_b', 'dp_a'])));
+  assert.strictEqual(res2.ok, true);
+  assert.strictEqual(res2.data.reordered, 2);
+  assert.strictEqual(tasksSheet.rows[1][0], 'dp_d');
+  assert.strictEqual(tasksSheet.rows[2][0], 'dp_a');
+  assert.strictEqual(tasksSheet.rows[2][5], false);
+  assert.strictEqual(tasksSheet.rows[4][0], 'dp_b');
+  assert.strictEqual(tasksSheet.rows[4][5], true);
+  assert.strictEqual(tasksSheet.rows[5][0], 'dp_c');
+}
+
+/* ---------- 9. LOG 頁看板預覽（getBoardPreview） ---------- */
+
+function testBoardPreview() {
+  const pngB64 = Buffer.from('fake-png-bytes').toString('base64');
+  const listUrl = 'https://api.github.com/repos/owner/repo/contents/kindle?ref=board-assets';
+  const fileUrl = 'https://api.github.com/repos/owner/repo/contents/kindle/1234567890abcdef/board.png?ref=board-assets';
+  const handler = (url) => {
+    if (url === listUrl) {
+      return {
+        getResponseCode: () => 200,
+        getContentText: () => JSON.stringify([
+          { name: 'README.md', type: 'file' },
+          { name: '1234567890abcdef', type: 'dir' }
+        ])
+      };
+    }
+    if (url === fileUrl) {
+      return {
+        getResponseCode: () => 200,
+        getContentText: () => JSON.stringify({
+          encoding: 'base64',
+          size: 14,
+          sha: 'abc123',
+          content: pngB64.slice(0, 4) + '\n' + pngB64.slice(4, 8) + '\r\n' + pngB64.slice(8)
+        })
+      };
+    }
+    throw new Error('unexpected ' + url);
+  };
+
+  const ctx = makeContext({ props: { APP_PIN: '2224', GH_REPO: 'owner/repo', GH_TOKEN: 'gh-token' }, fetch: handler });
+  const res = JSON.parse(JSON.stringify(ctx.getBoardPreview('2224', false)));
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.strictEqual(res.data.imageBase64, pngB64);
+  assert.strictEqual(res.data.contentType, 'image/png');
+  assert.strictEqual(res.data.size, 14);
+  assert.strictEqual(res.data.sha, 'abc123');
+  assert.ok(res.data.fetchedAtMs > 0);
+  assert.strictEqual(ctx.__fake.fetchCalls[0].options.headers.Authorization, 'Bearer gh-token');
+
+  const badPin = JSON.parse(JSON.stringify(ctx.getBoardPreview('0000', false)));
+  assert.strictEqual(badPin.ok, false);
+  assert.strictEqual(badPin.error, 'Unauthorized');
+
+  const noRepo = makeContext({ props: { APP_PIN: '2224' } });
+  const noRepoRes = JSON.parse(JSON.stringify(noRepo.getBoardPreview('2224', false)));
+  assert.strictEqual(noRepoRes.ok, false);
+  assert.ok(/GH_REPO/.test(noRepoRes.error));
+
+  // GH_TOKEN 無 Contents 權限 → 自動改用匿名讀取公開儲存庫
+  let calls = 0;
+  const anonCtx = makeContext({
+    props: { APP_PIN: '2224', GH_REPO: 'owner/repo', GH_TOKEN: 'actions-only' },
+    fetch: (url, options) => {
+      calls++;
+      if (options.headers.Authorization) {
+        return { getResponseCode: () => 403, getContentText: () => '{"message":"Resource not accessible"}' };
+      }
+      return handler(url);
+    }
+  });
+  const anonRes = JSON.parse(JSON.stringify(anonCtx.getBoardPreview('2224', false)));
+  assert.strictEqual(anonRes.ok, true, JSON.stringify(anonRes));
+  assert.strictEqual(anonRes.data.imageBase64, pngB64);
+  assert.strictEqual(calls, 4);
+}
+
 /* ---------- 執行 ---------- */
 
 const tests = [
@@ -881,7 +994,9 @@ const tests = [
   testPrepareItemsAndWeatherRules,
   testScheduleItemsOnlyWritesAndEscape,
   testWeatherFailureDoesNotFailSync,
-  testKindleReportLogRingBuffer
+  testKindleReportLogRingBuffer,
+  testReorderTasks,
+  testBoardPreview
 ];
 
 let failed = 0;

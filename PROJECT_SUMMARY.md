@@ -806,3 +806,35 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 **Google Keep 評估**
 - 查官方 Google Keep API 文件：需在 Google Cloud 啟用 Keep API、建立服務帳戶，透過 Google Workspace 超級管理員設定 **domain-wide delegation**（scope `https://www.googleapis.com/auth/keep`）並模擬 Workspace 網域使用者；個人 Gmail 帳號不支援此 API（社群工具亦一致指出無 consumer 路徑）。Google Tasks API 雖支援個人帳號，但 Google Tasks 清單同樣沒有原生分享／委派 API，家人無法共同編輯同一清單。
 - 待使用者確認帳號類型：若為 Google Workspace 且有管理員權限，可再試 Keep API；若為個人 Gmail，建議改用共享的 Google Sheets 分頁（家人可直接用 Sheets App 編輯，GAS 讀取最簡單）或共享 Google Docs 清單。尚未開始實作 Keep 來源，等使用者提供記事清單資料／選擇替代方案。
+
+### 8.18 v2.6.0 Keep 式待辦清單、LOG 分頁（活動紀錄＋看板預覽）、拖曳排序（2026-12-27 中午）
+
+使用者需求：
+1. 將 GAS 中控台的「Kindle 活動紀錄」移到下方獨立 **LOG** 分頁。
+2. 簡化「待辦事項」頁面，做成 Google Keep 風格的一頁式核取清單，方便新增、刪除、排列。
+3. 補充：LOG 頁面應有圖片預覽。
+
+**GAS 中控台（`gas/Index.html`，GAS 版本 21）**
+- 底部分頁改為 **待辦事項／每週行程／LOG**（右側仍為「立即更新看板」按鈕）；`view-log` 獨立頁面含看板預覽卡片（上）與 Kindle 活動紀錄（下），待辦事項頁不再有活動紀錄。
+- **待辦事項 Keep 式清單**：移除原日期膠囊新增表單、批次選取工具列／批次列與分組標題；改為單一白色卡片清單：
+  - 每列：左側 `☰` 拖曳把手（Pointer Events 拖曳，桌機支援 ↑↓ 鍵）、圓角核取方塊、標題＋科目／逾期或日期／備註 chips、右側 `✕` 刪除。
+  - 點文字進入既有行內編輯表單（日期膠囊／科目／備註／任務內容，`updateTask`），☐ 切換完成（`toggleTask`），✕ 刪除（`deleteTask`）；列表不再自動重排，完成項目原地灰階刪除線。
+  - 卡片底部固定 **＋ 新增項目** 快速新增列（Enter／＋ 呼叫 `addTask`，預設日期今天、科目 `其他`、備註空白）。
+  - 拖曳放開或鍵盤排序後呼叫 `reorderTasks(pin, ids)`，成功／失敗皆重新載入 `getBoardData`；`state.busy.reorder` 防競態，拖曳時鎖定編輯。
+- **LOG 頁看板預覽**：切到 LOG 首次自動呼叫 `getBoardPreview(pin, false)`，GAS 以 GitHub Contents API 讀取 `board-assets` 分支最新 `kindle/<16碼>/board.png`，回傳 `{imageBase64, contentType, size, sha, fetchedAtMs}`；前端以 `data:image/png;base64,...` 顯示，CSS 以 74.023% 容器寬＋`rotate(-90deg)` 將原生 758×1024 圖轉正成 1024:758 橫式預覽。標題列顯示大小與取得時間，**⟳ 重新整理**按鈕帶 `force=true` 強制重抓。
+- CSS 新增 `.keep-*`（單列、把手、圓角核取方塊、新增列、提示）與 `.board-preview-*`；移除舊批次／列表工具列／`add-card` 使用（部分舊 `.task-item` 樣式保留未用）。
+
+**GAS 後端（`gas/Code.gs`，部署版本 20 → 21）**
+- `getBoardData`：不再自動排序（`done`／逾期／日期排序移除），改依 `Tasks` 工作表列順序回傳；**保留未來日期任務**（之前 `key > todayKey` 被略過），仍略過無效日期與昨日以前已完成。因此拖曳排序與快速新增在重整後可保留。
+- 新增 `reorderTasks(pin, ids)`：以 ScriptLock 讀取 Tasks 全部列，找指定 id 的列位置，按 ids 順序把整列內容（含 done、note、category、id）放回原選定位置，其餘列與空白列不動；重複 id 去重、未知 id 略過、相同順序不寫入（`reordered:0`）；上限 500 項；DayPilot 同步仍以 `dp_` id 原地更新，不受列搬動影響。
+- 新增 `getBoardPreview(pin, force)`＋`codeFetchBoardPreview_`／`codeGithubFetchJson_`：需 `GH_REPO`；先列 `contents/kindle?ref=board-assets` 找 16 碼目錄，再讀 `contents/kindle/<dir>/board.png?ref=board-assets`，去除 content 換行後回傳 base64；不在前端暴露圖檔路徑。`GH_TOKEN` 若無 Contents 權限（401/403）自動退回匿名讀公開儲存庫。成功結果寫入 CacheService（key `CODE_BOARD_PREVIEW_V1`，TTL 300 秒，>90,000 字元不快取）；`force=true` 略過快取。
+- `Code.gs` 標頭指令碼屬性說明更新：`GH_TOKEN`／`GH_REPO` 也用於 LOG 看板預覽。
+
+**測試**
+- `tests/daypilot_sync_test.js` 新增 `testReorderTasks`（PIN 驗證、只搬指定列、空白列與未選列不動、done/note 保留、相同順序 `reordered:0`、未知 id／重複 id）與 `testBoardPreview`（目錄與檔案解析、base64 換行清除、Authorization 標頭、缺 `GH_REPO`、GH_TOKEN 403 自動匿名退回）；**14 項全部 PASS**；Python renderer 測試 101 項全部 PASS。
+- 本機 mock 視覺與互動驗證（`dist/keep_tasks.png`、`dist/keep_log.png`、`dist/keep_edit.png`）：Keep 清單／編輯表單／LOG 預覽（實際線上 board.png 轉正 1024×758）正常；CDP 實測快速新增、勾選完成、點文字編輯／取消、拖曳把手排序呼叫 `reorderTasks`、LOG 首次載入與重新整理 `force=true` 均正常。
+
+**線上部署與驗證**
+- `clasp push --force` → version 21 → `clasp update-deployment <DEPLOYMENT_ID> -V 21`（line 對應 v2.6.0）。
+- 以 headless Chrome 開線上 Web App（PIN 登入、唯讀不修改資料）：分頁列為「☑ 待辦事項／🗓 每週行程／🕘 LOG／⟳ 立即更新看板」；LOG 頁看板預覽成功載入 `data:image/png;base64,...`（naturalWidth 758、naturalHeight 1024、base64 長度 42,226；實際檔案 31 KB；標題顯示取得時間），目前線上 `kindle_log` 為 0 筆（v20 後尚無 Kindle 回報）、`getBoardData` 可見任務為 0 筆。
+- 文件更新：README §6 網頁管理介面、指令碼屬性 `GH_TOKEN`/`GH_REPO`、目錄結構與測試說明。
