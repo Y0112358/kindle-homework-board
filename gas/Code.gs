@@ -27,6 +27,11 @@
  *   KINDLE_BATTERY       Kindle 最近一次回報的電量（整數 0~100）
  *   KINDLE_SYNCED_AT_MS  Kindle 最近一次回報的伺服器時間（毫秒 epoch），看板 Sync 時間即取自此值
  *   KINDLE_REPORT_LOG    Kindle 最近 20 次回報紀錄 JSON（[{at, atMs, battery}]，由 action=report 自動寫入）
+ *
+ * 由定時 DayPilot 同步自動寫入的指令碼屬性（不需手動設定）：
+ *   BOARD_AUTO_RENDER_LAST_SLOT   最近一次自動 dispatch 成功的 15 分鐘時段代碼（yyyyMMdd-HH-quarter）
+ *   BOARD_AUTO_RENDER_LAST_AT     最近一次自動 dispatch 成功時間（台灣時間）
+ *   BOARD_AUTO_RENDER_LAST_ERROR  最近一次自動 dispatch 失敗訊息（成功時清空）
  */
 
 var CODE_TZ_ = 'Asia/Taipei';
@@ -351,48 +356,108 @@ function triggerBoardRender(pin) {
   try {
     assertPin_(pin);
     var props = getScriptProps_();
-    var token = props.getProperty('GH_TOKEN');
-    var repo = props.getProperty('GH_REPO');
-    var workflow = (props.getProperty('GH_WORKFLOW_ID') || 'kindle-board.yml').trim();
-    var ref = (props.getProperty('GH_REF') || 'main').trim();
-
-    if (!token || !repo) {
-      throw new Error('尚未設定 GH_TOKEN 與 GH_REPO 指令碼屬性');
-    }
-    var m = String(repo).trim().match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
-    if (!m) throw new Error('GH_REPO 格式須為 owner/repo');
-
-    var url = 'https://api.github.com/repos/' +
-      encodeURIComponent(m[1]) + '/' + encodeURIComponent(m[2]) +
-      '/actions/workflows/' + encodeURIComponent(workflow) + '/dispatches';
-
-    var res = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      headers: {
-        'Authorization': 'Bearer ' + token,
-        'Accept': 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'kindle-homework-board-gas'
-      },
-      payload: JSON.stringify({ ref: ref }),
-      muteHttpExceptions: true
-    });
-
-    var code = res.getResponseCode();
-    if (code === 204 || code === 200) {
-      return ok_({ triggered: true, status: code, workflow: workflow, ref: ref });
-    }
-    var body = '';
-    try {
-      body = res.getContentText() || '';
-    } catch (e) {
-      body = '';
-    }
-    if (body.length > 200) body = body.slice(0, 200) + '…';
-    throw new Error('GitHub API 回應 ' + code + (body ? '：' + body : ''));
+    var result = codeDispatchBoardWorkflow_(props);
+    return ok_(result);
   } catch (err) {
     return fail_(errMessage_(err));
+  }
+}
+
+/**
+ * 共用 GitHub Actions workflow_dispatch 呼叫（手動按鈕與定時自動產圖共用）。
+ * 成功回傳 {triggered:true,status,workflow,ref}；未設定或 GitHub 回應非 200/204 時丟錯。
+ */
+function codeDispatchBoardWorkflow_(props) {
+  var token = props.getProperty('GH_TOKEN');
+  var repo = props.getProperty('GH_REPO');
+  var workflow = (props.getProperty('GH_WORKFLOW_ID') || 'kindle-board.yml').trim();
+  var ref = (props.getProperty('GH_REF') || 'main').trim();
+
+  if (!token || !repo) {
+    throw new Error('尚未設定 GH_TOKEN 與 GH_REPO 指令碼屬性');
+  }
+  var m = String(repo).trim().match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (!m) throw new Error('GH_REPO 格式須為 owner/repo');
+
+  var url = 'https://api.github.com/repos/' +
+    encodeURIComponent(m[1]) + '/' + encodeURIComponent(m[2]) +
+    '/actions/workflows/' + encodeURIComponent(workflow) + '/dispatches';
+
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'kindle-homework-board-gas'
+    },
+    payload: JSON.stringify({ ref: ref }),
+    muteHttpExceptions: true
+  });
+
+  var code = res.getResponseCode();
+  if (code === 204 || code === 200) {
+    return { triggered: true, status: code, workflow: workflow, ref: ref };
+  }
+  var body = '';
+  try {
+    body = res.getContentText() || '';
+  } catch (e) {
+    body = '';
+  }
+  if (body.length > 200) body = body.slice(0, 200) + '…';
+  throw new Error('GitHub API 回應 ' + code + (body ? '：' + body : ''));
+}
+
+/**
+ * 由 syncDayPilot 每 15 分鐘觸發器在同步後呼叫：
+ * 台灣時間 05:00–22:59 的每個 15 分鐘時段自動 dispatch 一次看板產圖，
+ * 補足 GitHub Actions schedule cron 不可靠（常延遲或漏跑）的問題。
+ * 同一時段以 BOARD_AUTO_RENDER_LAST_SLOT 去重；成功／失敗寫入診斷屬性，失敗不影響同步。
+ * 未設定 GH_TOKEN 或 GH_REPO 時靜默跳過。
+ */
+function codeMaybeDispatchScheduledBoard_(now) {
+  var props = getScriptProps_();
+  if (!props.getProperty('GH_TOKEN') || !props.getProperty('GH_REPO')) {
+    return { ok: true, skipped: 'not-configured' };
+  }
+  var nowDate = now && typeof now.getTime === 'function' ? now : new Date();
+  var hour = Number(Utilities.formatDate(nowDate, CODE_TZ_, 'HH'));
+  if (hour < 5 || hour > 22) {
+    return { ok: true, skipped: 'outside-window' };
+  }
+  var minute = Number(Utilities.formatDate(nowDate, CODE_TZ_, 'mm'));
+  var slot = Utilities.formatDate(nowDate, CODE_TZ_, 'yyyyMMdd-HH') + '-' + Math.floor(minute / 15);
+  if (props.getProperty('BOARD_AUTO_RENDER_LAST_SLOT') === slot) {
+    return { ok: true, skipped: 'already-dispatched', slot: slot };
+  }
+  try {
+    var result = codeDispatchBoardWorkflow_(props);
+    props.setProperty('BOARD_AUTO_RENDER_LAST_SLOT', slot);
+    props.setProperty('BOARD_AUTO_RENDER_LAST_AT', Utilities.formatDate(nowDate, CODE_TZ_, "yyyy-MM-dd'T'HH:mm:ss"));
+    props.setProperty('BOARD_AUTO_RENDER_LAST_ERROR', '');
+    console.log('Board auto render dispatch: ' + JSON.stringify(result) + ' slot=' + slot);
+    return {
+      ok: true,
+      triggered: true,
+      slot: slot,
+      status: result.status,
+      workflow: result.workflow,
+      ref: result.ref
+    };
+  } catch (err) {
+    var msg = errMessage_(err);
+    try {
+      props.setProperty(
+        'BOARD_AUTO_RENDER_LAST_ERROR',
+        Utilities.formatDate(nowDate, CODE_TZ_, "yyyy-MM-dd'T'HH:mm:ss") + ' ' + String(msg).slice(0, 500)
+      );
+    } catch (e) {
+      // 狀態紀錄失敗不影響同步
+    }
+    console.error('Board auto render dispatch failed: ' + msg);
+    return { ok: false, error: msg, slot: slot };
   }
 }
 
@@ -583,7 +648,10 @@ function codeServeDayPilotStatus_(params) {
       sync_trigger_count: triggerCount,
       last_sync_at: props.getProperty('DAY_PILOT_LAST_SYNC_AT') || '',
       last_error: props.getProperty('DAY_PILOT_LAST_ERROR') || '',
-      last_weather_warn: props.getProperty('DAY_PILOT_LAST_WEATHER_WARN') || ''
+      last_weather_warn: props.getProperty('DAY_PILOT_LAST_WEATHER_WARN') || '',
+      board_auto_render_last_slot: props.getProperty('BOARD_AUTO_RENDER_LAST_SLOT') || '',
+      board_auto_render_last_at: props.getProperty('BOARD_AUTO_RENDER_LAST_AT') || '',
+      board_auto_render_last_error: props.getProperty('BOARD_AUTO_RENDER_LAST_ERROR') || ''
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     console.error('codeServeDayPilotStatus_ failed: ' + (err && err.stack ? err.stack : err));

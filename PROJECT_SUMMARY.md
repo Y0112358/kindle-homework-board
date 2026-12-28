@@ -1015,3 +1015,26 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 
 - 新增 [PLAYBOOK.md](PLAYBOOK.md)：整理一頁總覽、元件命名與資料流、更新時序、核心不變量、從零建置七階段 Playbook、GAS／DayPilotSync／Renderer／GitHub Actions／Kindle 實作細節、測試驗證策略、部署維運 Runbook、踩坑診斷表、下次類似專案重用清單與 Definition of Done。
 - README 新增 PLAYBOOK 連結、目錄結構補上 PLAYBOOK.md、合併重複的 Setup.gs 說明、修正 Node 測試數（11→17）。
+
+### 8.28 今日行程動態塞滿、GAS 自動 dispatch 看板產圖（2026-12-28 晚上）
+
+使用者回饋兩個問題：
+1. 今日行程超過 6 項時就出現 `...尚有 2 項`，但下方仍有大量空白；希望依可用區域自動計算可放幾項，不提早收合也不超出顯示區。
+2. 看板圖片不會自己更新：DayPilot 已勾選完成且 GAS 每 15 分鐘同步確實執行，但圖片右下角 Sync 時間仍停在早上／昨天。
+
+**問題 1：右欄行程清單動態排版（`renderer/render_board.py::_plan_agenda`）**
+- 移除固定「超過 7 項顯示前 6 項」；改為先從 `AGENDA_MAX_FONT=36` 往 `AGENDA_MIN_FONT=18` 嘗試，選出能完整容納**所有項目**（含長行最多折 2 行、行高 1.22、間距 0.40、虛線不影響高度）的最大字級。
+- 若最小字級 18px 仍放不完，才以 `RIGHT_AGENDA_TOP=96`～`RIGHT_AGENDA_BOTTOM=580` 的實際高度逐項計算最多可放幾個項目，最後一列顯示精確的 `...尚有 N 項`；不超出區域、不留下可用空間卻提早收合。
+- 以 8 項實際週一行程驗證：全部 8 項以 33px 顯示（最後基線 y=538 < 580），無溢位提示；30 項短行程在最長可放 15 項＋`...尚有 15 項`（16 列，最小字級 18px），不會超過邊界。
+- 測試更新 `test_agenda_fits_and_overflow`、新增 `test_agenda_dynamic_fit_shows_all_eight_items_without_wasted_space`；Python **102 項全部通過**。
+
+**問題 2：自動產圖（`gas/Code.gs`、`gas/DayPilotSync.gs`，GAS 版本 30）**
+- 根因：GitHub Actions 的 `schedule` cron 自 2026-08 平台問題後常延遲數十分鐘或整天漏跑（近 8 天僅 19 次 schedule run、52 次 workflow_dispatch；board-assets 最新 commit 停在 16:33；GAS 同步 19:11 正常）。GAS 的 15 分鐘 DayPilot 同步本身沒有問題。
+- `Code.gs` 抽出共用 `codeDispatchBoardWorkflow_(props)`（手動 `triggerBoardRender` 與自動共用）；新增 `codeMaybeDispatchScheduledBoard_(now)`：台灣時間 05:00–22:59 內每個 15 分鐘時段（slot `yyyyMMdd-HH-quarter`，存 `BOARD_AUTO_RENDER_LAST_SLOT` 去重）自動呼叫 GitHub Actions `workflow_dispatch`；成功寫 `BOARD_AUTO_RENDER_LAST_AT`、清空 `BOARD_AUTO_RENDER_LAST_ERROR`；失敗記錄錯誤、不更新 LAST_SLOT 可重試；未設定 `GH_TOKEN`／`GH_REPO` 靜默跳過；同 slot 重複觸發不重送（不影響同步結果）。
+- `DayPilotSync.gs::syncDayPilot()` 以 `finally` 呼叫 `codeMaybeDispatchScheduledBoard_(new Date())`（同步成功或失敗都會嘗試產圖；手動 `syncDayPilotNow` 不自動 dispatch）。
+- `action=daypilot_status` 新增 `board_auto_render_last_slot`／`board_auto_render_last_at`／`board_auto_render_last_error` 三個診斷欄位（不回傳 token）。GitHub Actions 內建 30 分鐘 cron 保留為備援。
+- Kindle 維持每 30 分鐘喚醒（:10/:40）省電設計，改抓最新產出的 board.png；GAS 每 15 分鐘 dispatch 使圖片與資料最多落後約 15 分鐘。
+- 測試新增 `testBoardAutoRenderDispatch`、`testSyncTriggerAutoDispatchesBoard`（時段邊界、slot 去重、自訂 workflow/ref、失敗重試、手動 dispatch 共用、`status` 診斷、同步失敗仍 dispatch、夜間不觸發）；Node **19 項全部通過**。
+- `gas/Index.html` 立即更新看板按鈕 tooltip 更新為「每 15 分鐘自動更新，05:00–22:59」。
+- 部署：`clasp push` → GAS 版本 30 → 更新 deployment；`daypilot_status` 線上已回傳新欄位。
+- 文件更新：README、PLAYBOOK（版本基準、更新時序、GAS 自動 dispatch、Renderer 動態行程、測試數、除錯表）與本摘要。

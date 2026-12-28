@@ -18,14 +18,14 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 | 名稱 | 範圍 | 說明 |
 | :--- | :--- | :--- |
 | **DayPilot** | 外部來源（Firestore `daypilot-608e2`） | 行程、任務、完成紀錄、`prepareItems`（準備物品）的唯一來源 |
-| **GAS 中控台** | Google Apps Script Web App ＋ Google Sheets（`Tasks`／`Schedule`） | 手機管理網頁、對外端點（`csv`／`report`／`status`／`kindle_log`／`daypilot_*`）、每 15 分鐘的 DayPilot → Sheets 同步。**不負責產圖** |
+| **GAS 中控台** | Google Apps Script Web App ＋ Google Sheets（`Tasks`／`Schedule`） | 手機管理網頁、對外端點（`csv`／`report`／`status`／`kindle_log`／`daypilot_*`）、每 15 分鐘的 DayPilot → Sheets 同步，並在同步後自動 `workflow_dispatch` GitHub Actions 產圖（不自行渲染圖片） |
 | **Renderer（產圖器）** | GitHub Actions `kindle-board.yml` ＋ `renderer/` Python | 讀 GAS CSV／天氣／Kindle 狀態 → 產生 `board.png` 發佈到 `board-assets` 分支 |
 | **Kindle 看板** | Kindle PW1 `kindle/update.sh` | 喚醒抓取 `board.png`、`eips` 顯示、回報電量（`action=report`）、休眠 |
 
 ### 更新頻率與資料流
 
 - **DayPilot → GAS 中控台**：GAS 時間驅動觸發器每 **15 分鐘**（台灣 05:00–22:59）主動從 DayPilot Firestore 拉資料寫入 Sheets；不是由 Kindle 觸發，Kindle 回報電量也不會觸發 DayPilot 同步。也可由網頁／選單／`action=daypilot_sync` 手動同步。
-- **GAS 中控台 → Renderer**：GitHub Actions 每 **30 分鐘**（台灣 05:00、05:30、…、22:30）讀取 GAS CSV／`action=status` 並產圖；GAS 網頁的「立即更新看板」按鈕可手動 `workflow_dispatch`。晚上 23:00–05:00 不排程。GAS 網頁本身是開啟／操作時才載入 Sheets 資料，沒有自動推播。
+- **GAS 中控台 → Renderer**：GAS 的 `syncDayPilot` 觸發器每次同步後（無論成功或失敗）會呼叫 `codeMaybeDispatchScheduledBoard_()`，在台灣時間 05:00–22:59 的每個 15 分鐘時段自動 `workflow_dispatch` 一次 `kindle-board.yml`（同一時段去重；需 `GH_TOKEN`／`GH_REPO`），讓 Renderer 讀取最新 CSV／`action=status` 並產圖。GitHub Actions 內建的 `schedule` cron 仍保留為每 30 分鐘的備援（平台排程可能延遲或漏跑，不再依賴它）。GAS 網頁的「立即更新看板」按鈕可另行手動 `workflow_dispatch`。晚上 23:00–05:00 不自動更新。GAS 網頁本身是開啟／操作時才載入 Sheets 資料，沒有自動推播。
 - **Renderer → Kindle 看板**：Kindle 在 **05:00–22:59 每 30 分鐘**喚醒（對齊 :10／:40 抓圖）、23:00–05:10 休眠不更新；每次成功連網都會呼叫 `action=report&bat=XX` 回報當下電量與伺服器時間。
 - **電量顯示**：看板 footer 的 `Sync: MM/DD HH:MM` 與電池百分比是「Kindle 最後一次回報」的伺服器時間與電量（由 Renderer 畫進 `board.png`），不是即時值；Kindle 若整晚沒有成功回報（Wi-Fi 逾時／休眠失敗／沒電），圖片會停在舊的 Sync 時間與舊電量。GAS 網頁 **LOG** 分頁的 **看板預覽**（最新 `board.png`）與 **Kindle 活動紀錄**（最近 20 筆回報時間／電量；另有 `action=kindle_log`）可確認 Kindle 最後活動時間。
 
@@ -36,7 +36,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
                      Google Sheets (Tasks / Schedule)   ← 唯一資料來源
                               │ ?action=csv&sheet=...&key=<CSV_TOKEN>
                               ▼
-        GitHub Actions（Python: Jinja2 + resvg-py + Pillow, cron + 手動按鈕 dispatch）
+        GitHub Actions（Python: Jinja2 + resvg-py + Pillow；GAS 每 15 分鐘自動 dispatch＋cron 備援＋手動按鈕）
           ├─ Open-Meteo 天氣 → weather.json
           ├─ GAS ?action=status → 上次回報的電量／同步時間
           └─ 內容有變才 amend 單一 commit 並 force-push
@@ -108,8 +108,8 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 | `DAY_PILOT_SA_KEY` | 推薦 | DayPilot 同步：Firebase 專案 `daypilot-608e2` 的服務帳戶金鑰 JSON（唯讀 Firestore，見下方 §7）。**不可放進 repo** |
 | `DAY_PILOT_UID` | 推薦 | DayPilot 帳號的 Firebase Authentication UID |
 | `DAY_PILOT_EMAIL` | 選配 | 未設 `DAY_PILOT_UID` 時用來查 UID（需服務帳戶有 Firebase Authentication 讀取權限） |
-| `GH_TOKEN` | 推薦 | GitHub PAT，供網頁「立即更新看板」按鈕呼叫 workflow_dispatch，以及 LOG 頁看板預覽讀取 GitHub Contents API。Fine-grained token 需給看板儲存庫 **Actions: Read and write**（若同時有 Contents: Read 可避免匿名 API 速率限制，沒有時預覽會自動改用公開讀取）；classic token 需 `repo`（私人儲存庫再加 `workflow`） |
-| `GH_REPO` | 推薦 | 看板專案所在的 GitHub 儲存庫，格式 `owner/repo`；「立即更新看板」與 LOG 看板預覽都需要 |
+| `GH_TOKEN` | 推薦 | GitHub PAT，供定時 DayPilot 同步後自動 `workflow_dispatch` 看板產圖、網頁「立即更新看板」按鈕呼叫 workflow_dispatch，以及 LOG 頁看板預覽讀取 GitHub Contents API。Fine-grained token 需給看板儲存庫 **Actions: Read and write**（若同時有 Contents: Read 可避免匿名 API 速率限制，沒有時預覽會自動改用公開讀取）；classic token 需 `repo`（私人儲存庫再加 `workflow`） |
+| `GH_REPO` | 推薦 | 看板專案所在的 GitHub 儲存庫，格式 `owner/repo`；自動／手動看板產圖與 LOG 看板預覽都需要 |
 | `GH_WORKFLOW_ID` | 選配 | workflow 檔名或 ID，預設 `kindle-board.yml` |
 | `GH_REF` | 選配 | dispatch 要執行的分支，預設 `main`（需與實際預設分支一致） |
 | `ARCHIVE_AFTER_DAYS` | 選配 | 已完成任務超過幾天自動刪除，預設 `14`；設 `0` 或 `off` 停用自動封存 |
@@ -148,7 +148,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 4. 手機開啟該 URL → 輸入 `APP_PIN` → 可「加到主畫面」當作 App 捷徑。
    - 首次開啟會要求 PIN，通過後儲存在 `localStorage`，之後自動登入；按右上「登出」可清除。
    - 網頁上的 **⟳ 立即更新看板** 按鈕（位於底部分頁列最右側）會呼叫 `triggerBoardRender`，
-     透過 GitHub API 立刻觸發產圖；30 秒冷卻防連點（按鈕文字顯示冷卻秒數）。需要先設定 `GH_TOKEN`／`GH_REPO`。
+     透過 GitHub API 立刻觸發產圖；30 秒冷卻防連點（按鈕文字顯示冷卻秒數）。需要先設定 `GH_TOKEN`／`GH_REPO`；平時由 GAS 每 15 分鐘同步後自動觸發（05:00–22:59）。
 
 ### 5. Web App 端點（`doGet`）
 
@@ -169,7 +169,7 @@ Kindle 活動：  https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action
   `KINDLE_BATTERY` 與 `KINDLE_SYNCED_AT_MS`（伺服器時間），成功回傳純文字 `OK`。
 - `action=status`：回傳 JSON `{"ok":true,"battery":88,"syncedAtMs":1798...}`；尚未回報時兩者為 `null`。
 - `action=kindle_log`：回傳 Kindle 最近 20 次回報紀錄（最新在前）`{"ok":true,"log":[{"at":"yyyy-MM-dd HH:mm:ss","atMs":...,"battery":78}, ...]}`；由 `action=report` 自動寫入指令碼屬性 `KINDLE_REPORT_LOG`（環狀保留 20 筆）。
-- `action=daypilot_status`：只回報是否已設定金鑰／UID、金鑰格式是否有效、專案 ID、同步觸發器數量、上次同步時間與錯誤訊息（**不回傳任何金鑰或 UID 內容**）。
+- `action=daypilot_status`：只回報是否已設定金鑰／UID、金鑰格式是否有效、專案 ID、同步觸發器數量、上次同步時間與錯誤訊息，以及自動產圖 dispatch 診斷（`board_auto_render_last_slot`／`board_auto_render_last_at`／`board_auto_render_last_error`）（**不回傳任何金鑰或 UID 內容**）。
 - `action=daypilot_sync`：立即執行一次 DayPilot 同步（與選單「⟳ 立即同步 DayPilot 行程」相同），回傳 `{ok, today, weekday, tasks, inserted, updated, cleared, scheduleUpdated, itemsUpdated}`。
 - 這些網址（含 `key`）要視為秘密，只放在 GitHub Secrets 與 Kindle 的 `update.sh`。
 
@@ -258,11 +258,10 @@ openssl rand -hex 16      # CSV_TOKEN（32 字元，填入 GAS 指令碼屬性�
 
 `.github/workflows/kindle-board.yml`：
 
-1. 觸發時間（UTC cron）：
-   - `0,30 21-23 * * *` → 台灣時間 05:00、05:30、06:00、06:30、07:00、07:30
-   - `0,30 0-14 * * *` → 台灣時間 08:00、08:30、…、22:00、22:30
-   - 即台灣時間 **05:00–22:30 每 30 分鐘**產圖；**23:00–04:59 不排程**（UTC 15:00–20:59 無 cron）
-   - 也支援 `workflow_dispatch`（GitHub 手動 Run workflow，或 GAS 網頁「立即更新看板」按鈕觸發）
+1. 觸發方式：
+   - **主要：GAS 每 15 分鐘自動 `workflow_dispatch`** — `syncDayPilot` 觸發器同步後呼叫 `codeMaybeDispatchScheduledBoard_()`，台灣時間 05:00–22:59 每個 15 分鐘時段 dispatch 一次（以 `BOARD_AUTO_RENDER_LAST_SLOT` 去重；23:00–04:59 不觸發）。
+   - **備援 cron**（GitHub 平台排程可能延遲或漏跑）：`0,30 21-23 * * *` → 台灣 05:00–07:30 每 30 分鐘；`0,30 0-14 * * *` → 台灣 08:00–22:30 每 30 分鐘；23:00–04:59 無 cron。
+   - 也支援 GitHub 手動 Run workflow，或 GAS 網頁「立即更新看板」按鈕觸發 `triggerBoardRender`（共用同一 dispatch 實作）。
 2. 安裝 Pillow／Jinja2／resvg-py、確認三種字型 OTF（repo 已內含 Regular/Medium/Bold；缺檔才自動下載）、執行單元測試。
 3. 抓 **Open-Meteo** 天氣（免金鑰）到 `/tmp/weather.json`；抓取失敗時仍會產圖，氣象區顯示「尚無天氣資料」。
 4. 由 `TASKS_CSV_URL` 推導 `action=status` 端點，取得上次 Kindle 回報的電量／同步時間；失敗時 footer 顯示 `--%` 與 `--/-- --:--`。
@@ -286,10 +285,10 @@ curl -I "https://raw.githubusercontent.com/<owner>/<repo>/board-assets/kindle/<B
 ```bash
 pip install -r renderer/requirements.txt
 
-# 單元測試（標準庫 unittest，共 101 項）
+# 單元測試（標準庫 unittest，共 102 項）
 python -m unittest discover -s renderer/tests -p "test_*.py" -v
 
-# DayPilot 同步轉換／ToDo／重新整理／排序／預覽測試（Node.js，共 17 項，不需要 Apps Script 環境）
+# DayPilot 同步轉換／ToDo／重新整理／排序／預覽／自動產圖測試（Node.js，共 19 項，不需要 Apps Script 環境）
 node tests/daypilot_sync_test.js
 
 # 抓天氣 JSON（可選；不給 WEATHER_JSON_PATH 時看板顯示「尚無天氣資料」）
@@ -351,10 +350,10 @@ python renderer/render_board.py
 - **右欄：「今日行程」＋星期徽章＋行程進度＋行程清單**：
   - 右上標題 **34 Bold**（`今日行程`／`明日行程`／`下週一行程`，21:00 切換：21:00 前今日、21:00 起明日；週日 21:00 後「下週一行程」；原 30 放大 2 級）
     ＋星期徽章 56×28（18 Bold，支援週一～週日，x 依標題寬度動態定位，y 42–70）。
-  - **行程完成度（標題後方右對齊 `rr`）**：`已完成 X / Y` 16 Bold（基線 y=50）＋進度條 160×10（y=56，黑框白底填黑進度）；X＝目前顯示日程（今日／明日／下週一）中帶 `✓ ` 的已完成項目數、Y＝該日行程總項目數（含超過 7 項被收合的項目）；無行程時顯示 `已完成 0 / 0`、進度條不填色。
+  - **行程完成度（標題後方右對齊 `rr`）**：`已完成 X / Y` 16 Bold（基線 y=50）＋進度條 160×10（y=56，黑框白底填黑進度）；X＝目前顯示日程（今日／明日／下週一）中帶 `✓ ` 的已完成項目數、Y＝該日行程總項目數（含溢位收合的項目）；無行程時顯示 `已完成 0 / 0`、進度條不填色。
   - 行程清單（DayPilot 同步結果，每行 `HH:mm 任務名稱`）：每項前方依字級畫**小方框**：未完成＝空心黑框（☐），已完成＝灰框帶勾（🗹）；文字接在方框右側。
     已完成項目文字灰階 `#777777`、未完成全黑 `#000000`（資料中的 `✓ ` 標記只用於判斷完成，不會畫出）。
-    在 y 96–580、寬 rw 的空間自動選最大字級（36→18px 逐步嘗試），長行最多折 2 行；有 `HH:mm ` 時間前綴時，續行縮排到時間（含空白）之後，與任務文字起點對齊；1–7 項全部顯示，超過 7 項顯示前 6 項＋灰字 `...尚有 N 項`；無行程顯示「無行程安排」。
+    在 y 96–580、寬 rw 的空間**動態計算可容納的項目數**：先從 36→18px 逐步嘗試，優先選能完整放入所有項目的最大字級（長行最多折 2 行；有 `HH:mm ` 時間前綴時，續行縮排到時間（含空白）之後，與任務文字起點對齊）；若最小字級 18px 仍放不完，才塞入當下可容納的最多項目（含雙行折行與間距）並在最後一列顯示灰字 `...尚有 N 項`（N＝實際未顯示數），不提早收合留白、也不超出 y=580；無行程顯示「無行程安排」。
     間距預設 **loose-dashed**：行高係數 1.22、項目間距 0.40（36px 字級時行高 44、間距 14；週一 7 項仍維持 36px），項目之間加細虛線（`#AAAAAA`、1.2px、`4 4`，最後一項下方不畫線）。可用 `--agenda-style` 切換 `current`（舊間距）、`loose`（放寬無虛線）、`loose-dashed`（預設）。
   - 右欄下方（原必帶物品框位置 y615–692）改為留白；必帶物品框已移到左欄最底下。
 - **底部狀態列**：左側 `Open-Meteo · Google Sheets` 15 Regular `#666`；右側依序為
@@ -436,7 +435,7 @@ REPORT_URL="<WEB_APP_URL>?action=report&key=<CSV_TOKEN>"
      | :--- | :--- |
      | 05:00–22:59 | 睡到下一個 :10 或 :40（每 30 分鐘；22:40 之後直接睡到隔日 05:10） |
      | 23:00–04:59 | 不更新，睡到隔日 05:10（讓 05:00 的雲端產圖先完成） |
-     - 對應 GitHub Actions 在台灣時間 05:00、05:30、…、22:30 產圖，Kindle 於 10 分鐘後（:10/:40）抓圖，避開 raw 快取與產圖延遲。
+     - 對應 GAS 每 15 分鐘自動 dispatch 產圖（05:00–22:59）＋Actions cron 備援；Kindle 於 :10/:40 抓圖，避開 raw 快取與產圖延遲。
    - 執行 `rtcwake -d /dev/rtc1 -m mem -s "$SLEEP_SEC"`；醒來後留 1 秒讓守衛處理喚醒事件：有電源鍵退出旗標就退出看板模式；
      若比預計時間提早超過 60 秒醒來且非充電：有觸控旗標 → 視為觸控喚醒（已攔截），不更新、重新休眠；沒有觸控旗標 → 視為 **電源鍵喚醒 → 退出看板模式、恢復 Kindle 首頁**。
      正常排程醒來則等 3 秒進入下一輪。

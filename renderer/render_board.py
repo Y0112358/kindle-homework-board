@@ -1195,8 +1195,10 @@ class BoardRenderer:
         }
 
     def _plan_agenda(self, items: Sequence[Union[AgendaItem, str]]) -> dict:
-        """右欄「今日行程」清單：在 y 96~578、寬 rw 的空間中自動選最大字級、
-        長行可折 2 行（續行對齊時間後方）；超過 7 項顯示前 6 項＋「...尚有 N 項」。
+        """右欄「今日行程」清單：在 y 96~580、寬 rw 的空間中自動選最大字級、
+        長行可折 2 行（續行對齊時間後方）。優先選能完整放入所有項目的最大字級；
+        若最小字級仍放不完，則放入當下能容納的最多項目＋「...尚有 N 項」，
+        不超出 RIGHT_AGENDA_BOTTOM，也不提早收合留下空白。
         無項目符號；已完成（AgendaItem.done）以灰階顯示，未完成全黑。"""
         text_x = self.rx
         normalized: list[AgendaItem] = []
@@ -1238,34 +1240,49 @@ class BoardRenderer:
             return base
 
         n = len(items)
-        visible = n if n <= 7 else 6
-        hidden = 0 if n <= 7 else n - 6
-        show = list(items[:visible])
         height = RIGHT_AGENDA_BOTTOM - RIGHT_AGENDA_TOP
 
-        def plan_font(font_size: int):
+        def layout(font_size: int):
             font = self._font("medium", font_size)
             line_h = max(18, _round(font_size * line_factor))
             gap = max(4, _round(font_size * gap_factor))
             marker = _agenda_marker_metrics(font_size)
             tx = self.rx + marker["size"] + marker["gap"]
             max_w = max(60, self.rw - marker["size"] - marker["gap"] - 4)
-            row_lines = [_wrap_agenda_item(it.text, font, max_w, 2) for it in show]
-            if hidden:
-                row_lines.append([(f"...尚有 {hidden} 項", 0.0)])
-            total = sum(len(lines) for lines in row_lines) * line_h + gap * (len(row_lines) - 1)
-            return font_size, line_h, gap, marker, tx, max_w, row_lines, total
+            wrapped = [_wrap_agenda_item(it.text, font, max_w, 2) for it in items]
+            return font_size, line_h, gap, marker, tx, max_w, wrapped
 
+        def total_height(line_counts: Sequence[int], line_h: int, gap: int) -> int:
+            if not line_counts:
+                return 0
+            return sum(line_counts) * line_h + gap * (len(line_counts) - 1)
+
+        # 先找能完整容納所有項目的最大字級
         chosen = None
+        visible = n
         for font_size in range(AGENDA_MAX_FONT, AGENDA_MIN_FONT - 1, -1):
-            cand = plan_font(font_size)
-            if cand[7] <= height:
-                chosen = cand
+            params = layout(font_size)
+            counts = [len(lines) for lines in params[6]]
+            if total_height(counts, params[1], params[2]) <= height:
+                chosen = params
                 break
-        if chosen is None:
-            chosen = plan_font(AGENDA_MIN_FONT)
 
-        font_size, line_h, gap, marker, text_x, max_w, row_lines, _ = chosen
+        # 最小字級仍放不完：盡可能塞入最多項目，其餘以溢位提示列表示
+        if chosen is None:
+            chosen = layout(AGENDA_MIN_FONT)
+            counts = [len(lines) for lines in chosen[6]]
+            visible = 0
+            for k in range(n - 1, -1, -1):
+                if total_height(counts[:k] + [1], chosen[1], chosen[2]) <= height:
+                    visible = k
+                    break
+
+        font_size, line_h, gap, marker, text_x, max_w, wrapped = chosen
+        hidden = n - visible
+        show = list(items[:visible])
+        row_lines = list(wrapped[:visible])
+        if hidden:
+            row_lines.append([(f"...尚有 {hidden} 項", 0.0)])
         rows = []
         y = RIGHT_AGENDA_TOP
         baseline_offset = _round(line_h * 0.78)

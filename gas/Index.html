@@ -1098,7 +1098,7 @@
         }
         els.syncBtn.title = state.lastSyncAt
           ? ('上次手動更新：' + formatTimestamp(state.lastSyncAt))
-          : '立即觸發 GitHub Actions 重新產圖（每 30 分鐘自動更新，05:00–22:30；23:00–05:00 不更新）';
+          : '立即觸發 GitHub Actions 重新產圖（每 15 分鐘自動更新，05:00–22:59；23:00–05:00 不更新）';
       }
 
       function startSyncCountdown() {

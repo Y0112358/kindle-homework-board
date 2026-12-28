@@ -589,23 +589,66 @@ class SchedulePanelTests(unittest.TestCase):
             last = agenda["rows"][-1]["lines"][-1]["baseline"]
             self.assertLess(last + 4, rb.RIGHT_AGENDA_BOTTOM + 2, f"n={n}")
 
+        # 10 筆短行程仍可縮字完整放入，不再固定 6 筆就收合
         plan10 = "\n".join(f"行程 {i}" for i in range(1, 11))
         ctx10 = self.renderer._build_schedule_context(rb.ScheduleDay(1, plan10, ""), "今日行程", 1)
         agenda10 = ctx10["agenda"]
-        self.assertEqual(len(agenda10["rows"]), 7)
-        self.assertEqual([r["overflow"] for r in agenda10["rows"]], [False] * 6 + [True])
-        self.assertEqual([l["text"] for l in agenda10["rows"][-1]["lines"]], ["...尚有 4 項"])
-        self.assertTrue(agenda10["rows"][-1]["overflow"])
-        self.assertFalse(agenda10["rows"][-1]["done"])
-        self.assertEqual(agenda10["rows"][-1]["fill"], "#555555")
+        self.assertEqual(len(agenda10["rows"]), 10)
+        self.assertFalse(any(r["overflow"] for r in agenda10["rows"]))
+        self.assertEqual([[l["text"] for l in r["lines"]] for r in agenda10["rows"]],
+                         [[f"行程 {i}"] for i in range(1, 11)])
         last10 = agenda10["rows"][-1]["lines"][-1]["baseline"]
         self.assertLess(last10 + 4, rb.RIGHT_AGENDA_BOTTOM + 2)
         self.assertLess(last10 + 4, rb.ITEMS_BOX_TOP)
+
+        # 30 筆：最小字級仍放不完時，塞滿可用高度後才顯示精確的溢位提示
+        plan30 = "\n".join(f"行程 {i}" for i in range(1, 31))
+        agenda30 = self.renderer._build_schedule_context(
+            rb.ScheduleDay(1, plan30, ""), "今日行程", 1
+        )["agenda"]
+        self.assertEqual(agenda30["font"], rb.AGENDA_MIN_FONT)
+        self.assertEqual(len(agenda30["rows"]), 16)
+        self.assertEqual([r["overflow"] for r in agenda30["rows"]], [False] * 15 + [True])
+        self.assertEqual([[l["text"] for l in r["lines"]] for r in agenda30["rows"][:-1]],
+                         [[f"行程 {i}"] for i in range(1, 16)])
+        self.assertEqual([l["text"] for l in agenda30["rows"][-1]["lines"]], ["...尚有 15 項"])
+        self.assertEqual(agenda30["rows"][-1]["fill"], "#555555")
+        last30 = agenda30["rows"][-1]["lines"][-1]["baseline"]
+        self.assertLess(last30 + 4, rb.RIGHT_AGENDA_BOTTOM + 2)
         svg = self.renderer.build_svg(
-            [], rb.ScheduleDay(1, plan10, ""), "今日行程",
+            [], rb.ScheduleDay(1, plan30, ""), "今日行程",
             datetime(2026, 12, 21, 9, 0, tzinfo=TZ), schedule_weekday=1,
         )
-        self.assertIn("...尚有 4 項", svg)
+        self.assertIn("...尚有 15 項", svg)
+
+    def test_agenda_dynamic_fit_shows_all_eight_items_without_wasted_space(self):
+        # 實際 8 項週一行程（含長標題）：全部顯示、不提早出現溢位提示，且填滿大部分高度
+        lines = [
+            "09:00 liberead",
+            "10:00 每次2個影片/單字50個",
+            "13:30 鋼琴課",
+            "15:00 貓貓班(作業小考思考題紙本)",
+            "17:00 練吉他",
+            "18:00 outschool 課",
+            "20:00 歷史/地理/公民 課本習作/自修/影片",
+            "20:00 社會課導師課作業",
+        ]
+        ctx = self.renderer._build_schedule_context(
+            rb.ScheduleDay(1, "\n".join(lines), ""), "今日行程", 1
+        )
+        agenda = ctx["agenda"]
+        self.assertEqual(len(agenda["rows"]), 8)
+        self.assertFalse(any(r["overflow"] for r in agenda["rows"]))
+        self.assertGreaterEqual(agenda["font"], 28)
+        last = agenda["rows"][-1]["lines"][-1]["baseline"]
+        self.assertLess(last + 4, rb.RIGHT_AGENDA_BOTTOM + 2)
+        self.assertLess(last + 4, rb.ITEMS_BOX_TOP)
+        self.assertGreater(last, rb.RIGHT_AGENDA_TOP + (rb.RIGHT_AGENDA_BOTTOM - rb.RIGHT_AGENDA_TOP) * 0.7)
+        svg = self.renderer.build_svg(
+            [], rb.ScheduleDay(1, "\n".join(lines), ""), "今日行程",
+            datetime(2026, 12, 28, 9, 0, tzinfo=TZ), schedule_weekday=1,
+        )
+        self.assertNotIn("...尚有", svg)
 
     def test_agenda_wraps_real_daypilot_style_long_lines(self):
         # 真實 DayPilot 週一 7 項（含長標題）：全部保留、最多折 2 行、不超出必帶物品框

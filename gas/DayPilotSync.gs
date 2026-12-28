@@ -35,7 +35,9 @@
  *     （沒有 scheduledTime 的 mission 只貢獻 prepareItems 到 Schedule.items，不再加入 Tasks。）
  *
  * 執行方式：
- *   - syncDayPilot()    時間驅動觸發器（05:00～22:59 每 15 分鐘；其餘時段直接跳過）
+ *   - syncDayPilot()    時間驅動觸發器（05:00～22:59 每 15 分鐘；其餘時段直接跳過）；
+ *                       同步結束後（不論成功或失敗）呼叫 codeMaybeDispatchScheduledBoard_()
+ *                       在每個 15 分鐘時段自動 dispatch 一次 GitHub Actions 看板產圖
  *   - syncDayPilotNow() 選單「⟳ 立即同步 DayPilot 行程」手動執行（略過時段限制、跳結果對話框）
  *   - installDayPilotSyncTrigger() / removeDayPilotSyncTrigger() 管理觸發器
  */
@@ -104,6 +106,13 @@ function syncDayPilot() {
     console.error('DayPilot sync failed: ' + msg + (err && err.stack ? '\n' + err.stack : ''));
     dpSetLastRun_(false, msg);
     return { ok: false, error: msg };
+  } finally {
+    // GitHub Actions 的 schedule cron 常延遲或漏跑；每次 15 分鐘同步後由 GAS 主動 dispatch 產圖
+    try {
+      codeMaybeDispatchScheduledBoard_(new Date());
+    } catch (err) {
+      dpWarn_('看板自動產圖觸發失敗：' + errMessage_(err));
+    }
   }
 }
 

@@ -15,7 +15,7 @@ Kindle 端不做資料處理，只負責：定時醒來 → 下載雲端 `board.
 | 名稱 | 技術 | 職責 |
 | :--- | :--- | :--- |
 | **DayPilot** | 外部 App＋Firebase Firestore `daypilot-608e2` | 行程、完成紀錄、準備物品、ToDo 的唯一來源 |
-| **GAS 中控台** | Google Apps Script Web App＋Google Sheets | 提供手機管理網頁、CSV／report／status 端點、每 15 分鐘把 DayPilot 同步進 Sheets；**不產圖** |
+| **GAS 中控台** | Google Apps Script Web App＋Google Sheets | 提供手機管理網頁、CSV／report／status 端點、每 15 分鐘把 DayPilot 同步進 Sheets，並在同步後自動 `workflow_dispatch` 觸發 Renderer 產圖；**不自行渲染圖片** |
 | **Renderer（產圖器）** | GitHub Actions＋Python（Jinja2、resvg-py、Pillow） | 讀 GAS CSV、Open-Meteo、Kindle 狀態 → 產 `board.png` → 發佈到 `board-assets` 分支 |
 | **Kindle 看板** | PW1＋`update.sh`＋KUAL＋`board_guard` | 定時抓圖、顯示、回報電量、休眠、攔截輸入、電源鍵退出 |
 
@@ -30,7 +30,7 @@ DayPilot App ──Firestore save/main.fields.data（JSON 字串）──▶ GAS
                                                    │
                                                    │ action=csv&sheet=...&key=CSV_TOKEN
                                                    ▼
-GitHub Actions（cron＋workflow_dispatch）
+GitHub Actions（GAS 每 15 分鐘自動 workflow_dispatch＋cron 備援）
   ├─ Open-Meteo 天氣 → /tmp/weather.json
   ├─ GAS action=status → /tmp/kindle_status.json
   └─ render_board.py → /tmp/board.png（758×1024 L）→ board-assets 分支
@@ -39,12 +39,12 @@ GitHub Actions（cron＋workflow_dispatch）
                     Kindle：raw.githubusercontent.com 下載 → eips 顯示 → action=report 回報電量 → rtcwake 休眠
 ```
 
-### 0.3 目前基準（2026-12-27）
+### 0.3 目前基準（2026-12-28）
 
-- GAS 部署版本：**29**（`clasp` 專案綁在 `gas/`）
+- GAS 部署版本：**30**（`clasp` 專案綁在 `gas/`）
 - Renderer：1024×758 橫式設計 → 758×1024 灰階、`BOARD_ROTATE=270`、`BOARD_LEFT_MARGIN=40`
 - Kindle 腳本：`update.sh` 標記 `v2.7.4-power-exit-2`；`board_guard` 靜態 ARM EABI5
-- 自動測試：Node 17 項、Python 101 項
+- 自動測試：Node 19 項、Python 102 項
 - 備份：`<workdir>/backups/` 下同時保留原始碼 zip 與 git bundle（見 §6.5）
 
 ---
@@ -53,23 +53,24 @@ GitHub Actions（cron＋workflow_dispatch）
 
 | 時間（Asia/Taipei） | 執行者 | 行為 |
 | :--- | :--- | :--- |
-| 05:00–22:59 每 15 分鐘 | GAS 時間觸發器 `syncDayPilot` | 讀 Firestore → 更新 `Schedule.periods/items`、`Tasks` 的 `dp_todo_` 列 |
-| 05:00、05:30、…、22:30 | GitHub Actions cron | 抓 CSV／天氣／Kindle 狀態 → 渲染 → 更新 `board-assets` 的 `board.png` |
-| 05:10、05:40、…、22:40 | Kindle `update.sh` | 喚醒抓圖（比產圖晚 10 分鐘，避開 raw 快取與 workflow 延遲） |
+| 05:00–22:59 每 15 分鐘 | GAS 時間觸發器 `syncDayPilot` | 讀 Firestore → 更新 `Schedule.periods/items`、`Tasks` 的 `dp_todo_` 列；同步後（finally）呼叫 `codeMaybeDispatchScheduledBoard_()` 在該 15 分鐘時段自動 `workflow_dispatch` 一次看板產圖（不論同步成功失敗；未設定 GH 屬性則跳過） |
+| 05:00–22:59 隨 GAS dispatch | GitHub Actions `kindle-board.yml` | 抓 CSV／天氣／Kindle 狀態 → 渲染 → 更新 `board-assets` 的 `board.png`（約 25–90 秒完成） |
+| 05:00、05:30、…、22:30 | GitHub Actions cron（備援） | 平台排程常延遲／漏跑，只當備援；主要更新靠上一列 GAS dispatch |
+| 05:10、05:40、…、22:40 | Kindle `update.sh` | 喚醒抓圖（延續每 30 分鐘省電設計；抓最新一次已產出的 `board.png`，避開 raw 快取與 workflow 延遲） |
 | 22:40 之後 | Kindle | 直接睡到隔日 05:10（夜間不更新） |
-| 23:00–04:59 | GAS 觸發器／Actions cron | 不同步、不排程 |
+| 23:00–04:59 | GAS 觸發器／Actions cron／自動 dispatch | 不同步、不產圖、不觸發 |
 | 21:00 | Renderer 判斷 | 右欄標題由「今日行程」切為「明日行程」（週日 21:00 後為「下週一行程」） |
-| 隨時 | GAS 網頁「重新整理」 | `refreshDayPilot` → `dpSyncEntry_(true)` 立即同步，不受時段限制 |
+| 隨時 | GAS 網頁「重新整理」 | `refreshDayPilot` → `dpSyncEntry_(true)` 立即同步，不受時段限制（不自動 dispatch） |
 | 隨時 | GAS 網頁「立即更新看板」 | `triggerBoardRender` → GitHub `workflow_dispatch`，30 秒冷卻 |
 | 充電／USB 連接時 | Kindle | `isCharging=1`：不連網、不休眠、每 5 秒待命（觸控仍被攔截）；拔線恢復 |
 
-> 為什麼錯開 10 分鐘：raw.githubusercontent.com 有大約 5 分鐘快取，Actions 排程也可能排隊；Kindle 在整點／半點後 10 分鐘抓圖最穩。
+> 為什麼 Kindle 仍在 :10/:40 抓圖：Kindle 每 30 分鐘喚醒是省電設計；GAS 每 15 分鐘 dispatch 已讓 `board.png` 最多落後 15 分鐘，Kindle 抓圖時再避開 GitHub Actions 佇列與 raw CDN 約 5 分鐘快取。footer 的 Sync 時間是「Kindle 最後一次成功回報」的時間，因此會落後當下時間約一個喚醒週期（23:00–05:00 不更新，清晨第一次抓到的新圖會顯示前一日晚間的回報時間，下一次 05:40 抓圖才顯示當日 05:10 的回報）。
 
 ---
 
 ## 2. 核心不變量與設計原則
 
-1. **單一資料來源**：Kindle 看板資料全部來自 Google Sheets；Sheets 由 GAS 從 DayPilot 同步或由網頁操作寫入；GAS 不產圖，Renderer 不改資料。
+1. **單一資料來源**：Kindle 看板資料全部來自 Google Sheets；Sheets 由 GAS 從 DayPilot 同步或由網頁操作寫入；GAS 不產圖（只負責同步與 dispatch），Renderer 不改資料。
 2. **DayPilot 是行程／任務母資料**：GAS 只用唯讀服務帳戶讀 Firestore；不嘗試從 GAS 寫回 DayPilot（實測唯讀角色寫入為 `403 PERMISSION_DENIED`，且 App 本地存檔可能覆寫雲端）。GAS 網頁因此是**唯讀**清單（只保留拖曳排序改列順序）。
 3. **整合匯流排是 Sheets**：欄位固定、以純文字 `@` 寫入、`=` 開頭加單引號；日期字串 `YYYY-MM-DD` 或 `DAILY`；旗標欄位用核取方塊。
 4. **ID 前綴治理**：DayPilot 同步管理的列 id 以 `dp_` 開頭（ToDo 為 `dp_todo_`）；同步只清除／更新 `dp_` 列，其他列（歷史手動列）絕不動。網頁與 CSV 只輸出 `dp_todo_` 列。
@@ -129,7 +130,7 @@ GitHub Actions（cron＋workflow_dispatch）
    - `?action=report&key=...&bat=0-100` → Kindle 回報電量與時間，寫入 Script Properties，回應 `OK`
    - `?action=status&key=...` → `{ok:true,battery,syncedAtMs}`
    - `?action=kindle_log&key=...` → 最近 20 筆回報
-   - `?action=daypilot_status`／`daypilot_sync` → 同步診斷／強制同步
+   - `?action=daypilot_status`／`daypilot_sync` → 同步診斷（含自動產圖 `board_auto_render_last_*`）／強制同步
 3. 手機管理頁（`google.script.run`，PIN 存 `localStorage`）：
    - **待辦事項**：只顯示 `dp_todo_`，未完成在前、已完成在後；拖曳排序呼叫 `reorderTasks`；「⟳ 重新整理」呼叫 `refreshDayPilot`。
    - **每週行程**：行程與必帶物品唯讀。
@@ -142,7 +143,7 @@ GitHub Actions（cron＋workflow_dispatch）
 1. 建立看板儲存庫（**Public**，Kindle 才能免驗證下載 raw 圖）。
 2. Secrets：`TASKS_CSV_URL`、`SCHEDULE_CSV_URL`（含 `key` 的 GAS CSV 網址）、`BOARD_PATH_TOKEN`（16 字元英數）。選配 `DEPLOY_PAT`（推到其他 repo 時）。
 3. Variables（可省略）：`DEPLOY_REPO`、`DEPLOY_BRANCH`（預設 `board-assets`）、`BOARD_ROTATE`（270）、`BOARD_LEFT_MARGIN`（40）、`WEATHER_PLACE`、`WEATHER_LAT`、`WEATHER_LON`。
-4. `.github/workflows/kindle-board.yml` 流程：checkout → 驗證 secrets → Python 3.12＋依賴 → 字型準備 → Python 測試 → 抓天氣（失敗 fallback 空 JSON）→ 抓 Kindle status（失敗 fallback `{}`）→ 執行 renderer → 成功才更新 `board-assets` 分支單一 commit（SHA-256 相同就跳過）。
+4. `.github/workflows/kindle-board.yml` 流程：checkout → 驗證 secrets → Python 3.12＋依賴 → 字型準備 → Python 測試 → 抓天氣（失敗 fallback 空 JSON）→ 抓 Kindle status（失敗 fallback `{}`）→ 執行 renderer → 成功才更新 `board-assets` 分支單一 commit（SHA-256 相同就跳過）。主要觸發來源是 GAS 每 15 分鐘自動 `workflow_dispatch`（`GH_TOKEN` 需 Actions: read and write），cron 每 30 分鐘只是備援。
 5. 首次可手動 `workflow_dispatch`；確認 `board-assets` 分支只有一個 commit，raw URL 回 `200 image/png`。
 
 ### Phase 5：本機 Renderer 開發
@@ -188,9 +189,10 @@ arm-linux-musleabi-gcc -O2 -Wall -Wextra -static -no-pie -s \
 - [ ] `action=daypilot_status` 正常、`daypilot_sync` 可更新 Schedule／Tasks
 - [ ] GAS 網頁手機版：PIN 登入、待辦（拖曳、重新整理）、每週行程、LOG 預覽與活動紀錄
 - [ ] GitHub Actions 手動 dispatch 成功，raw `board.png` 200、尺寸 758×1024、mode L
+- [ ] GAS 定時同步後自動 dispatch 成功（`daypilot_status` 的 `board_auto_render_last_slot`／`_last_at` 每 15 分鐘推進、`_last_error` 為空；GitHub Actions 出現非手動的 `workflow_dispatch` run）
 - [ ] Kindle 抓圖成功、畫面正確、footer Sync 時間與電量更新
 - [ ] Kindle 看板模式亂點無反應；電源鍵退出回首頁；重新從 KUAL 啟動正常
-- [ ] 23:00–05:00 不更新、白天每 30 分鐘抓圖、GAS 每 15 分鐘同步
+- [ ] 23:00–05:00 不更新、白天每 30 分鐘抓圖、GAS 每 15 分鐘同步並自動產圖
 - [ ] 天氣失敗時看板仍產圖；DayPilot 失敗時表格不被清空
 
 ---
@@ -205,7 +207,8 @@ arm-linux-musleabi-gcc -O2 -Wall -Wextra -static -no-pie -s \
 - `reorderTasks(pin, ids)`：ScriptLock 下找指定 id 的列位置，只把整列內容搬到原選定位置（未知 id 略過、重複去重、順序相同不寫）；不動其他列與空白列。
 - `refreshDayPilot(pin)`：`dpSyncEntry_(true)` 強制立即同步；失敗寫 `DAY_PILOT_LAST_ERROR`。
 - `getBoardPreview(pin, force)`：需 `GH_REPO`；列出 `contents/kindle?ref=board-assets` 找 16 碼目錄 → 讀 `board.png` base64；`GH_TOKEN` 無 Contents 權限時自動匿名讀公開 repo；成功寫 CacheService 5 分鐘（force 略過）。
-- `triggerBoardRender(pin)`：`GH_TOKEN`＋`GH_REPO` 呼叫 Actions `workflow_dispatch`。
+- `triggerBoardRender(pin)`：驗 PIN 後呼叫共用 `codeDispatchBoardWorkflow_(props)`（`GH_TOKEN`＋`GH_REPO` → Actions `workflow_dispatch`，可選 `GH_WORKFLOW_ID`／`GH_REF`）。
+- `codeMaybeDispatchScheduledBoard_(now)`：由 `syncDayPilot` 的 `finally` 呼叫；台灣時間 05:00–22:59 才動作，以 `yyyyMMdd-HH-quarter` 為 15 分鐘 slot 存入 `BOARD_AUTO_RENDER_LAST_SLOT` 去重（同時段重複觸發不重送）；成功另寫 `BOARD_AUTO_RENDER_LAST_AT`、清空 `BOARD_AUTO_RENDER_LAST_ERROR`；失敗記錄錯誤但不更新 LAST_SLOT（可重試），且不影響 DayPilot 同步結果。未設定 GH 屬性時靜默跳過。
 - `doGet` 端點見 §3 Phase 3；`codeSheetToCsv_` 的 Tasks 只輸出 `dp_todo_` 列、Schedule 只輸出 weekday 1–7。
 - `action=report` 會把時間字串＋電量 push 進 `KINDLE_REPORT_LOG`（只留最後 20 筆），並更新 `KINDLE_BATTERY`/`KINDLE_SYNCED_AT_MS`。
 
@@ -220,7 +223,7 @@ arm-linux-musleabi-gcc -O2 -Wall -Wextra -static -no-pie -s \
 
 ### 4.3 `gas/DayPilotSync.gs`（每日行程同步）
 
-入口：`syncDayPilot()`（每 15 分鐘觸發器，05:00–22:59 才做事，其他時段直接跳過）、`syncDayPilotNow()`（選單手動，略過時段限制，會 alert）、`installDayPilotSyncTrigger()`／`removeDayPilotSyncTrigger()`。
+入口：`syncDayPilot()`（每 15 分鐘觸發器，05:00–22:59 才做事，其他時段直接跳過；`finally` 一定呼叫 `codeMaybeDispatchScheduledBoard_()` 自動觸發看板產圖）、`syncDayPilotNow()`（選單手動，略過時段限制，會 alert；不自動 dispatch）、`installDayPilotSyncTrigger()`／`removeDayPilotSyncTrigger()`。
 
 核心純轉換 `dpBuildDesired_(save, now, rainProbabilities)`：
 
@@ -252,13 +255,15 @@ arm-linux-musleabi-gcc -O2 -Wall -Wextra -static -no-pie -s \
   2. 選擇顯示日（21:00 前今日、21:00 起明日；週日晚上→下週一），過濾 Tasks（DAILY／今日／逾期未完成；昨日以前完成排除），排序未完成優先。
   3. 版面（1024×758 設計座標）：左欄日期＋氣象＋待辦＋必帶物品框；右欄今日行程標題＋完成度＋行程清單；底部 footer。
   4. 重點字級／座標常數集中在 `render_board.py` 頂部（`TASKS_TITLE_FONT=30`、`SCHED_TITLE_FONT=34`、`WEATHER_FEELS_FONT=22`、`task_font = max(18, round(26*scale))`、`ITEMS_BOX_TOP=615`、`TASKS_TOP=394`、`TASKS_BOTTOM=605` 等）；改完用 `--preview` 與測試保護。
-  5. SVG 由 `templates/board.svg.j2` 產生（向量天氣圖示、行程 checkbox、必帶框、footer 圖示），`resvg-py` 轉 PNG，Pillow 轉 L 灰階，必要時 rotate=270；輸出 758×1024。
-- 測試 `tests/test_render_board.py`、`test_weather.py` 覆蓋解析、版面座標、截字、狀態切換、決定性輸出等；目前 101 項。
+  5. 右欄行程清單 `_plan_agenda` 動態排版：先找能完整容納所有項目的最大字級（36→18）；最小字級仍放不完時，才以可放入的最多項目數（含 2 行折行、間距）加一列 `...尚有 N 項`，確保不超出 `RIGHT_AGENDA_BOTTOM` 也不提早留白。
+  6. SVG 由 `templates/board.svg.j2` 產生（向量天氣圖示、行程 checkbox、必帶框、footer 圖示），`resvg-py` 轉 PNG，Pillow 轉 L 灰階，必要時 rotate=270；輸出 758×1024。
+- 測試 `tests/test_render_board.py`、`test_weather.py` 覆蓋解析、版面座標、截字、狀態切換、決定性輸出等；目前 102 項。
 - 版面設計參考：`SPEC_Layout_kindle.md`、`board_template.svg`；改版面時以實際預覽圖（1024×758）確認，再看 758×1024 旋轉圖。
 
 ### 4.5 GitHub Actions（`.github/workflows/kindle-board.yml`）
 
-- cron 以 UTC 表示台灣時間 05:00–22:30（`0,30 21-23 * * *`＋`0,30 0-14 * * *`）；支援 `workflow_dispatch`；`concurrency: kindle-board` 避免重疊。
+- 主要觸發：GAS `syncDayPilot` 每 15 分鐘自動呼叫 `workflow_dispatch`（05:00–22:59）。備援 cron 以 UTC 表示台灣時間 05:00–22:30（`0,30 21-23 * * *`＋`0,30 0-14 * * *`）；兩者都走 `concurrency: kindle-board` 避免重疊。
+- 平台現實：2026 年 GitHub Actions `schedule` 事件常延遲數十分鐘甚至整天漏跑，不可當唯一觸發；由可靠度高的 GAS 觸發器主動 dispatch 才能保證 15 分鐘更新。
 - 權限 `contents: write`（push `board-assets` 分支）；素材檔不含任何 CSV token 在 log 中（status URL 由 secret 解析）。
 - 字型：`renderer/fonts/` 已內含 Noto Sans TC Regular/Medium/Bold；CI 缺檔才下載。
 - 發佈策略：只保留 `board-assets` 分支單一 commit；SHA-256 相同就跳過 push；不同則 `git commit --amend --no-edit`＋force-push。這種做法讓 raw URL 固定、不膨脹歷史、不觸發網站重建。
@@ -311,7 +316,7 @@ arm-linux-musleabi-gcc -O2 -Wall -Wextra -static -no-pie -s \
 
 ## 5. 測試與驗證策略（可複製到新專案）
 
-1. **純邏輯單元測試（Node）**：`tests/daypilot_sync_test.js` 用 `vm` 載入 `Code.gs`/`Setup.gs`/`DayPilotSync.gs`，以假 `Utilities`／`PropertiesService`／`SpreadsheetApp`／`UrlFetchApp`（含 Firestore／Open-Meteo stub）驗證轉換、寫表、錯誤處理、日誌環狀 buffer、排序、預覽 API、每日重置。跨 realm 的 vm 陣列／物件用 `JSON.stringify` 比較，避免 `deepStrictEqual` 原型差異。
+1. **純邏輯單元測試（Node）**：`tests/daypilot_sync_test.js` 用 `vm` 載入 `Code.gs`/`Setup.gs`/`DayPilotSync.gs`，以假 `Utilities`／`PropertiesService`／`SpreadsheetApp`／`UrlFetchApp`（含 Firestore／Open-Meteo／GitHub dispatch stub，可用 `opts.now` 固定時間）驗證轉換、寫表、錯誤處理、日誌環狀 buffer、排序、預覽 API、每日重置、自動 dispatch slot 去重與錯誤重試。跨 realm 的 vm 陣列／物件用 `JSON.stringify` 比較，避免 `deepStrictEqual` 原型差異。
 2. **Python unittest**：`renderer/tests/` 驗證 CSV 解析、日期／天氣切換、版面座標、字型縮放、截字、SVG 字串、PNG 尺寸／mode／決定性；改常數要同步改預期值。
 3. **本機視覺檢查**：`render_board.py --preview dist/preview.png` 產生 1024×758 預覽，用 IDE 開圖檢查；可另外輸出 758×1024 board.png 確認旋轉。
 4. **GAS 網頁 mock 測試**：把 `gas/Index.html` 加上一段 mock `google.script.run`（假 `getBoardData`／`reorderTasks`／`refreshDayPilot`／`getBoardPreview`），存到 `dist/*.html`；用 headless Chrome 截圖或 CDP：
@@ -389,6 +394,7 @@ curl -X POST -H "Authorization: Bearer <token>" \
 | 每天 00:05 後 ToDo 變成未完成 | `resetDailyTasks` 重設 DAILY done | 已排除 `dp_todo_` id；檢查是否為舊版腳本 |
 | 從 GAS 想新增／刪除 ToDo 失敗 | 服務帳戶唯讀（Firestore 寫入 403） | 不可由 GAS 寫回；需改 IAM 給可寫角色或合作夥伴寫入 API，且注意 App 本地覆寫風險 |
 | GAS LOG 看板預覽不是最新 | GAS Cache 5 分鐘或 raw CDN 快取 | 按 LOG 頁「⟳ 重新整理」帶 `force=true`；確認 workflow 已成功 |
+| 看板圖／Sync 時間停在數小時前或昨天 | GitHub Actions `schedule` cron 延遲或漏跑（平台問題） | 新版 GAS 同步後自動 dispatch；查 `daypilot_status` 的 `board_auto_render_last_slot`／`_last_at`／`_last_error` 與近期 Actions run 是否為 `workflow_dispatch`，必要時按網頁「立即更新看板」 |
 | 看板預覽／圖檔路徑洩漏 | 把 raw URL 或 token 寫進前端 | 預覽用 GitHub Contents API 由 GAS 回 base64；URL/token 只放 server／device |
 | Kindle 亂點會開書／書庫 | 只有 `eips` 畫圖，framework 仍收觸控 | `board_guard` EVIOCGRAB 觸控＋Pillow disable＋touch flag；確認 `board_guard.log` grabbed=1 |
 | 按電源鍵只亮燈、畫面不變 | PW1 無 evdev 電源鍵，按鍵只喚醒 rtcwake；舊版把提早醒來重新休眠 | 新版 `update.sh`：非充電提早醒來且無 touch flag → 退出並回首頁；必須重啟 KUAL 載入新版、拔 USB 等休眠後測試 |
@@ -419,7 +425,7 @@ curl -X POST -H "Authorization: Bearer <token>" \
 | 任務/行程 schema | Tasks `id,date,category,task,note,done`；Schedule `weekday,periods,items` | 依需求定義，維持穩定 id 前綴方便同步治理 |
 | 看板尺寸/方向 | 1024×758 設計 → 758×1024、rotate 270 | `BOARD_ROTATE`／`BOARD_LEFT_MARGIN`／版面常數 |
 | 字型/文案 | Noto Sans TC；繁體中文 | 換字型檔、調整截字與測試 |
-| 更新頻率 | GAS 15 分、Actions 30 分、Kindle :10/:40、夜間停更 | cron／`compute_sleep_seconds`／同步窗一起改 |
+| 更新頻率 | GAS 15 分同步＋同步後自動 dispatch 產圖、Actions cron 30 分備援、Kindle :10/:40、夜間停更 | GAS dispatch slot 窗／`dpInSyncWindow_`／`compute_sleep_seconds`／cron 一起改 |
 | 秘密/路徑 | `APP_PIN`、`CSV_TOKEN`、`BOARD_PATH_TOKEN`、`GH_TOKEN` | 重新產生，不重用舊 token |
 | 終端輸入 | PW1 無 evdev 電源鍵 → 早醒判定＋touch flag | 先量測裝置 `/proc/bus/input/devices` 與行為，再選 EVIOCGRAB／power key／手勢 |
 | 圖片託管 | 同 repo 公開 `board-assets` 分支 | 依儲存庫公開性／成本調整（保持 raw URL 固定、快取可控） |

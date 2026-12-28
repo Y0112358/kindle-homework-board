@@ -227,10 +227,28 @@ function makeContext(opts) {
             getContentText: () => w.__body !== undefined ? String(w.__body) : JSON.stringify(w)
           };
         }
+        if (url.indexOf('api.github.com') !== -1 && /\/actions\/workflows\/[^/]+\/dispatches$/.test(url)) {
+          if (opts.dispatchHandler) return opts.dispatchHandler(url, options);
+          return { getResponseCode: () => 204, getContentText: () => '' };
+        }
         throw new Error('測試沒有預期的 fetch：' + url);
       }
     }
   };
+
+  if (opts.now) {
+    const fixedMs = opts.now.getTime();
+    const RealDate = Date;
+    function FakeDate(...args) {
+      if (args.length === 0) return new RealDate(fixedMs);
+      return new RealDate(...args);
+    }
+    FakeDate.now = () => fixedMs;
+    FakeDate.parse = RealDate.parse;
+    FakeDate.UTC = RealDate.UTC;
+    FakeDate.prototype = RealDate.prototype;
+    context.Date = FakeDate;
+  }
 
   vm.createContext(context);
   for (const file of ['Code.gs', 'Setup.gs', 'DayPilotSync.gs']) {
@@ -768,7 +786,8 @@ function testWeatherFailureDoesNotFailSync() {
       DAY_PILOT_SA_KEY: '{"client_email":"x@y","private_key":"-----BEGIN PRIVATE KEY-----\\nk\\n-----END PRIVATE KEY-----\\n"}',
       DAY_PILOT_UID: 'uid-1'
     },
-    weatherHandler: () => { throw new Error('network down'); }
+    weatherHandler: () => { throw new Error('network down'); },
+    now: NOW_FRI
   });
   const res = ctx.syncDayPilotNow();
   assert.strictEqual(res.ok, true, JSON.stringify(res));
@@ -1044,6 +1063,180 @@ function testRefreshDayPilot() {
   assert.ok(/DAY_PILOT_SA_KEY/.test(noConfig.error));
 }
 
+/* ---------- 13. GAS 自動觸發看板產圖（workflow_dispatch） ---------- */
+
+function testBoardAutoRenderDispatch() {
+  // 未設定 GH_TOKEN／GH_REPO：靜默跳過、不呼叫 API
+  const ctx0 = makeContext({ props: {} });
+  const r0 = ctx0.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T04:11:00Z'));
+  assert.strictEqual(r0.ok, true);
+  assert.strictEqual(r0.skipped, 'not-configured');
+  assert.strictEqual(ctx0.__fake.fetchCalls.length, 0);
+
+  const props = { GH_TOKEN: 'gh-token', GH_REPO: 'owner/repo' };
+  const ctx = makeContext({ props });
+  const ctxProps = ctx.__fake.props;
+  // 台北 2026-12-28（週一）12:11 → 時段 20261228-12-0
+  const r1 = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T04:11:30Z'));
+  assert.strictEqual(r1.ok, true, JSON.stringify(r1));
+  assert.strictEqual(r1.triggered, true);
+  assert.strictEqual(r1.slot, '20261228-12-0');
+  assert.strictEqual(r1.status, 204);
+  assert.strictEqual(ctx.__fake.fetchCalls.length, 1);
+  const call = ctx.__fake.fetchCalls[0];
+  assert.strictEqual(call.url, 'https://api.github.com/repos/owner/repo/actions/workflows/kindle-board.yml/dispatches');
+  assert.strictEqual(call.options.method, 'post');
+  assert.strictEqual(call.options.headers.Authorization, 'Bearer gh-token');
+  assert.strictEqual(call.options.payload, JSON.stringify({ ref: 'main' }));
+  assert.strictEqual(ctxProps.BOARD_AUTO_RENDER_LAST_SLOT, '20261228-12-0');
+  assert.strictEqual(ctxProps.BOARD_AUTO_RENDER_LAST_AT, '2026-12-28T12:11:30');
+  assert.strictEqual(ctxProps.BOARD_AUTO_RENDER_LAST_ERROR, '');
+
+  // 同時段重複觸發（例如手動／重送）不重複 dispatch
+  const r2 = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T04:14:00Z'));
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(r2.skipped, 'already-dispatched');
+  assert.strictEqual(ctx.__fake.fetchCalls.length, 1);
+
+  // 下一個 15 分鐘時段（12:26）會再 dispatch
+  const r3 = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T04:26:00Z'));
+  assert.strictEqual(r3.triggered, true);
+  assert.strictEqual(r3.slot, '20261228-12-1');
+  assert.strictEqual(ctx.__fake.fetchCalls.length, 2);
+
+  // 自訂 GH_WORKFLOW_ID / GH_REF
+  ctxProps.GH_WORKFLOW_ID = 'custom-board.yml';
+  ctxProps.GH_REF = 'dev';
+  const r4 = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T04:41:00Z'));
+  assert.strictEqual(r4.triggered, true);
+  assert.strictEqual(r4.workflow, 'custom-board.yml');
+  assert.strictEqual(r4.ref, 'dev');
+  assert.ok(/workflows\/custom-board\.yml\/dispatches$/.test(ctx.__fake.fetchCalls[2].url));
+  assert.strictEqual(ctx.__fake.fetchCalls[2].options.payload, JSON.stringify({ ref: 'dev' }));
+
+  // 時段邊界：05:00 與 22:59 可觸發；04:59 與 23:00 不觸發
+  const prevCalls = ctx.__fake.fetchCalls.length;
+  const at0459 = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T20:59:00Z')); // 隔日 04:59
+  assert.strictEqual(at0459.skipped, 'outside-window');
+  const at2300 = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T15:00:00Z')); // 23:00
+  assert.strictEqual(at2300.skipped, 'outside-window');
+  assert.strictEqual(ctx.__fake.fetchCalls.length, prevCalls);
+  const at0500 = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-27T21:00:00Z')); // 12/28 05:00
+  assert.strictEqual(at0500.triggered, true);
+  assert.strictEqual(at0500.slot, '20261228-05-0');
+  const at2259 = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T14:59:00Z')); // 22:59
+  assert.strictEqual(at2259.triggered, true);
+  assert.strictEqual(at2259.slot, '20261228-22-3');
+
+  // 失敗：回應非 204/200 → 回報錯誤、寫入 LAST_ERROR、不更新 LAST_SLOT，之後可於同時段重試成功
+  const fprops = { GH_TOKEN: 'gh-token', GH_REPO: 'owner/repo' };
+  let failFirst = true;
+  const ctxFail = makeContext({
+    props: fprops,
+    fetch: (url) => {
+      if (url.indexOf('api.github.com') !== -1) {
+        if (failFirst) {
+          failFirst = false;
+          return { getResponseCode: () => 500, getContentText: () => '{"message":"boom"}' };
+        }
+        return { getResponseCode: () => 204, getContentText: () => '' };
+      }
+      throw new Error('unexpected ' + url);
+    }
+  });
+  const bad = ctxFail.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T04:11:00Z'));
+  assert.strictEqual(bad.ok, false);
+  assert.ok(/500/.test(bad.error));
+  assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, undefined);
+  assert.ok(/boom/.test(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_ERROR));
+  const retry = ctxFail.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T04:12:00Z'));
+  assert.strictEqual(retry.triggered, true);
+  assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261228-12-0');
+  assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_ERROR, '');
+
+  // 手動 triggerBoardRender 仍可使用且共用同一個 dispatch 實作
+  const mctx = makeContext({ props: { APP_PIN: '2224', GH_TOKEN: 'gh-token', GH_REPO: 'owner/repo' } });
+  const manual = JSON.parse(JSON.stringify(mctx.triggerBoardRender('2224')));
+  assert.strictEqual(manual.ok, true, JSON.stringify(manual));
+  assert.strictEqual(manual.data.triggered, true);
+  assert.strictEqual(manual.data.workflow, 'kindle-board.yml');
+  const unauth = JSON.parse(JSON.stringify(mctx.triggerBoardRender('0000')));
+  assert.strictEqual(unauth.ok, false);
+  assert.strictEqual(unauth.error, 'Unauthorized');
+  const noCfg = makeContext({ props: { APP_PIN: '2224' } });
+  const noCfgRes = JSON.parse(JSON.stringify(noCfg.triggerBoardRender('2224')));
+  assert.strictEqual(noCfgRes.ok, false);
+  assert.ok(/GH_TOKEN/.test(noCfgRes.error));
+}
+
+function testSyncTriggerAutoDispatchesBoard() {
+  const wb = makeWorkbook();
+  const props = {
+    DAY_PILOT_SA_KEY: JSON.stringify({
+      client_email: 'sync@daypilot-608e2.iam.gserviceaccount.com',
+      private_key: '-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n'
+    }),
+    DAY_PILOT_UID: 'uid-1',
+    GH_TOKEN: 'gh-token',
+    GH_REPO: 'owner/repo',
+    CSV_TOKEN: 'tok'
+  };
+  // 固定台北 2026-12-25（週五）12:11，對齊 15 分鐘時段
+  const ctx = makeContext({
+    sheets: wb.sheets,
+    save: buildSave(),
+    props,
+    now: new Date('2026-12-25T04:11:00Z')
+  });
+  const res = ctx.syncDayPilot();
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.strictEqual(res.tasks, 3);
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-0');
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_AT, '2026-12-25T12:11:00');
+  const dispatchCalls = ctx.__fake.fetchCalls.filter((c) => /actions\/workflows\/kindle-board\.yml\/dispatches$/.test(c.url));
+  assert.strictEqual(dispatchCalls.length, 1);
+
+  // daypilot_status 端點包含自動產圖診斷欄位（不暴露 token）
+  const statusRes = ctx.codeServeDayPilotStatus_({ key: 'tok' });
+  const status = JSON.parse(statusRes.getContent());
+  assert.strictEqual(status.ok, true);
+  assert.strictEqual(status.board_auto_render_last_slot, '20261225-12-0');
+  assert.strictEqual(status.board_auto_render_last_at, '2026-12-25T12:11:00');
+  assert.strictEqual(status.board_auto_render_last_error, '');
+  assert.strictEqual(statusRes.getContent().indexOf('gh-token'), -1);
+
+  // 同步失敗時 finally 仍會自動 dispatch（看板其餘資料仍可更新）
+  const propsFail = Object.assign({}, props);
+  const ctxFail = makeContext({
+    props: propsFail,
+    now: new Date('2026-12-25T04:26:00Z'),
+    fetch: (url) => {
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ access_token: 't' }) };
+      }
+      if (url.indexOf('api.github.com') !== -1) {
+        return { getResponseCode: () => 204, getContentText: () => '' };
+      }
+      return { getResponseCode: () => 404, getContentText: () => '{}' };
+    }
+  });
+  const bad = ctxFail.syncDayPilot();
+  assert.strictEqual(bad.ok, false);
+  assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-1');
+  assert.strictEqual(
+    ctxFail.__fake.fetchCalls.filter((c) => /actions\/workflows\/kindle-board\.yml\/dispatches$/.test(c.url)).length,
+    1
+  );
+
+  // 夜間（台北 23:00）觸發器：dpSyncEntry_ 直接 skipped、不呼叫 API、也不 dispatch
+  const propsNight = Object.assign({}, ctx.__fake.props);
+  const ctxNight = makeContext({ props: propsNight, now: new Date('2026-12-25T15:00:00Z') });
+  const night = ctxNight.syncDayPilot();
+  assert.strictEqual(night.skipped, 'outside-window');
+  assert.strictEqual(ctxNight.__fake.fetchCalls.length, 0);
+  assert.strictEqual(ctxNight.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-0');
+}
+
 /* ---------- 執行 ---------- */
 
 const tests = [
@@ -1063,7 +1256,9 @@ const tests = [
   testDayPilotTodos,
   testTasksOnlyDayPilotTodos,
   testDailyResetSkipsTodos,
-  testRefreshDayPilot
+  testRefreshDayPilot,
+  testBoardAutoRenderDispatch,
+  testSyncTriggerAutoDispatchesBoard
 ];
 
 let failed = 0;
