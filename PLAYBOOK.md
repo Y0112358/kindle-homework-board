@@ -41,10 +41,10 @@ GitHub Actions（GAS 每 15 分鐘自動 workflow_dispatch＋cron 備援）
 
 ### 0.3 目前基準（2026-12-28）
 
-- GAS 部署版本：**30**（`clasp` 專案綁在 `gas/`）
+- GAS 部署版本：**31**（`clasp` 專案綁在 `gas/`）
 - Renderer：1024×758 橫式設計 → 758×1024 灰階、`BOARD_ROTATE=270`、`BOARD_LEFT_MARGIN=40`
 - Kindle 腳本：`update.sh` 標記 `v2.7.4-power-exit-2`；`board_guard` 靜態 ARM EABI5
-- 自動測試：Node 19 項、Python 102 項
+- 自動測試：Node 20 項、Python 102 項
 - 備份：`<workdir>/backups/` 下同時保留原始碼 zip 與 git bundle（見 §6.5）
 
 ---
@@ -53,14 +53,14 @@ GitHub Actions（GAS 每 15 分鐘自動 workflow_dispatch＋cron 備援）
 
 | 時間（Asia/Taipei） | 執行者 | 行為 |
 | :--- | :--- | :--- |
-| 05:00–22:59 每 15 分鐘 | GAS 時間觸發器 `syncDayPilot` | 讀 Firestore → 更新 `Schedule.periods/items`、`Tasks` 的 `dp_todo_` 列；同步後（finally）呼叫 `codeMaybeDispatchScheduledBoard_()` 在該 15 分鐘時段自動 `workflow_dispatch` 一次看板產圖（不論同步成功失敗；未設定 GH 屬性則跳過） |
+| 05:00–22:59 每 15 分鐘 | GAS 時間觸發器 `syncDayPilot` | 讀 Firestore → 更新 `Schedule.periods/items`、`Tasks` 的 `dp_todo_` 列；**成功寫入後**由 `dpSyncEntry_` 呼叫 `codeMaybeDispatchScheduledBoard_()` 在該 15 分鐘時段自動 `workflow_dispatch` 一次看板產圖（未設定 GH 屬性則跳過；同步失敗不 dispatch） |
 | 05:00–22:59 隨 GAS dispatch | GitHub Actions `kindle-board.yml` | 抓 CSV／天氣／Kindle 狀態 → 渲染 → 更新 `board-assets` 的 `board.png`（約 25–90 秒完成） |
 | 05:00、05:30、…、22:30 | GitHub Actions cron（備援） | 平台排程常延遲／漏跑，只當備援；主要更新靠上一列 GAS dispatch |
 | 05:10、05:40、…、22:40 | Kindle `update.sh` | 喚醒抓圖（延續每 30 分鐘省電設計；抓最新一次已產出的 `board.png`，避開 raw 快取與 workflow 延遲） |
 | 22:40 之後 | Kindle | 直接睡到隔日 05:10（夜間不更新） |
 | 23:00–04:59 | GAS 觸發器／Actions cron／自動 dispatch | 不同步、不產圖、不觸發 |
 | 21:00 | Renderer 判斷 | 右欄標題由「今日行程」切為「明日行程」（週日 21:00 後為「下週一行程」） |
-| 隨時 | GAS 網頁「重新整理」 | `refreshDayPilot` → `dpSyncEntry_(true)` 立即同步，不受時段限制（不自動 dispatch） |
+| 隨時 | GAS 網頁「重新整理」 | `refreshDayPilot` → `dpSyncEntry_(true)` 立即同步，不受時段限制；同步成功後 force 立即 `workflow_dispatch` 產圖（即使夜間或同 slot 已 dispatch） |
 | 隨時 | GAS 網頁「立即更新看板」 | `triggerBoardRender` → GitHub `workflow_dispatch`，30 秒冷卻 |
 | 充電／USB 連接時 | Kindle | `isCharging=1`：不連網、不休眠、每 5 秒待命（觸控仍被攔截）；拔線恢復 |
 
@@ -205,10 +205,10 @@ arm-linux-musleabi-gcc -O2 -Wall -Wextra -static -no-pie -s \
 - 目前保留的 RPC：`verifyPin`、`getBoardData`、`reorderTasks`、`refreshDayPilot`、`getBoardPreview`、`triggerBoardRender`。舊的任務 CRUD／排程編輯 RPC 已在清理時移除。
 - `getBoardData`：`readTasks_` → 只留 `id` 以 `dp_todo_` 開頭的列 → 未完成／已完成分組（同組維持列順序）→ 回傳 `{today,tasks,schedule,kindleLog}`。
 - `reorderTasks(pin, ids)`：ScriptLock 下找指定 id 的列位置，只把整列內容搬到原選定位置（未知 id 略過、重複去重、順序相同不寫）；不動其他列與空白列。
-- `refreshDayPilot(pin)`：`dpSyncEntry_(true)` 強制立即同步；失敗寫 `DAY_PILOT_LAST_ERROR`。
+- `refreshDayPilot(pin)`：`dpSyncEntry_(true)` 強制立即同步；成功後 force dispatch 看板產圖；失敗寫 `DAY_PILOT_LAST_ERROR`。
 - `getBoardPreview(pin, force)`：需 `GH_REPO`；列出 `contents/kindle?ref=board-assets` 找 16 碼目錄 → 讀 `board.png` base64；`GH_TOKEN` 無 Contents 權限時自動匿名讀公開 repo；成功寫 CacheService 5 分鐘（force 略過）。
 - `triggerBoardRender(pin)`：驗 PIN 後呼叫共用 `codeDispatchBoardWorkflow_(props)`（`GH_TOKEN`＋`GH_REPO` → Actions `workflow_dispatch`，可選 `GH_WORKFLOW_ID`／`GH_REF`）。
-- `codeMaybeDispatchScheduledBoard_(now)`：由 `syncDayPilot` 的 `finally` 呼叫；台灣時間 05:00–22:59 才動作，以 `yyyyMMdd-HH-quarter` 為 15 分鐘 slot 存入 `BOARD_AUTO_RENDER_LAST_SLOT` 去重（同時段重複觸發不重送）；成功另寫 `BOARD_AUTO_RENDER_LAST_AT`、清空 `BOARD_AUTO_RENDER_LAST_ERROR`；失敗記錄錯誤但不更新 LAST_SLOT（可重試），且不影響 DayPilot 同步結果。未設定 GH 屬性時靜默跳過。
+- `codeMaybeDispatchScheduledBoard_(now, force)`：由 `dpSyncEntry_` 在成功寫入 Sheets 後呼叫（所有同步路徑共用）；`force=false`（定時同步）台灣時間 05:00–22:59 才動作，以 `yyyyMMdd-HH-quarter` 為 15 分鐘 slot 存入 `BOARD_AUTO_RENDER_LAST_SLOT` 去重（同時段重複觸發不重送）；`force=true`（網頁重新整理／選單立即同步／`action=daypilot_sync`）不受時段與 slot 去重限制、立即 dispatch，且不覆寫 `BOARD_AUTO_RENDER_LAST_SLOT`（避免壓掉下一次定時產圖）；成功另寫 `BOARD_AUTO_RENDER_LAST_AT`、清空 `BOARD_AUTO_RENDER_LAST_ERROR`；失敗記錄錯誤但不更新 LAST_SLOT（可重試），且不影響 DayPilot 同步結果。未設定 GH 屬性時靜默跳過。
 - `doGet` 端點見 §3 Phase 3；`codeSheetToCsv_` 的 Tasks 只輸出 `dp_todo_` 列、Schedule 只輸出 weekday 1–7。
 - `action=report` 會把時間字串＋電量 push 進 `KINDLE_REPORT_LOG`（只留最後 20 筆），並更新 `KINDLE_BATTERY`/`KINDLE_SYNCED_AT_MS`。
 
@@ -223,7 +223,7 @@ arm-linux-musleabi-gcc -O2 -Wall -Wextra -static -no-pie -s \
 
 ### 4.3 `gas/DayPilotSync.gs`（每日行程同步）
 
-入口：`syncDayPilot()`（每 15 分鐘觸發器，05:00–22:59 才做事，其他時段直接跳過；`finally` 一定呼叫 `codeMaybeDispatchScheduledBoard_()` 自動觸發看板產圖）、`syncDayPilotNow()`（選單手動，略過時段限制，會 alert；不自動 dispatch）、`installDayPilotSyncTrigger()`／`removeDayPilotSyncTrigger()`。
+入口：`syncDayPilot()`（每 15 分鐘觸發器，05:00–22:59 才做事，其他時段直接跳過）、`syncDayPilotNow()`（選單手動，略過時段限制，會 alert）、`installDayPilotSyncTrigger()`／`removeDayPilotSyncTrigger()`。三者最終都走 `dpSyncEntry_(force)`：成功寫入後以 `force` 呼叫 `codeMaybeDispatchScheduledBoard_()` 順便觸發看板產圖（定時走 15 分鐘 slot 去重，手動 force 立即 dispatch）。
 
 核心純轉換 `dpBuildDesired_(save, now, rainProbabilities)`：
 

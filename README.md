@@ -25,7 +25,7 @@ CSV 端點讀取 Sheets，以 **SVG（Jinja2 → resvg-py → Pillow）** 渲染
 ### 更新頻率與資料流
 
 - **DayPilot → GAS 中控台**：GAS 時間驅動觸發器每 **15 分鐘**（台灣 05:00–22:59）主動從 DayPilot Firestore 拉資料寫入 Sheets；不是由 Kindle 觸發，Kindle 回報電量也不會觸發 DayPilot 同步。也可由網頁／選單／`action=daypilot_sync` 手動同步。
-- **GAS 中控台 → Renderer**：GAS 的 `syncDayPilot` 觸發器每次同步後（無論成功或失敗）會呼叫 `codeMaybeDispatchScheduledBoard_()`，在台灣時間 05:00–22:59 的每個 15 分鐘時段自動 `workflow_dispatch` 一次 `kindle-board.yml`（同一時段去重；需 `GH_TOKEN`／`GH_REPO`），讓 Renderer 讀取最新 CSV／`action=status` 並產圖。GitHub Actions 內建的 `schedule` cron 仍保留為每 30 分鐘的備援（平台排程可能延遲或漏跑，不再依賴它）。GAS 網頁的「立即更新看板」按鈕可另行手動 `workflow_dispatch`。晚上 23:00–05:00 不自動更新。GAS 網頁本身是開啟／操作時才載入 Sheets 資料，沒有自動推播。
+- **GAS 中控台 → Renderer**：GAS 每次成功把 DayPilot 資料寫入 Sheets 後（`dpSyncEntry_`）就會呼叫 `codeMaybeDispatchScheduledBoard_()` 順便 `workflow_dispatch` `kindle-board.yml` 重新產圖：定時同步在台灣時間 05:00–22:59 的每個 15 分鐘時段 dispatch 一次（同一時段去重；需 `GH_TOKEN`／`GH_REPO`）；手動同步（網頁「重新整理」、選單「立即同步」、`action=daypilot_sync`）成功後也會立即 dispatch（不受時段／時段去重限制）。Renderer 讀取最新 CSV／`action=status` 並產圖。GitHub Actions 內建的 `schedule` cron 仍保留為每 30 分鐘的備援（平台排程可能延遲或漏跑，不再依賴它）。GAS 網頁的「立即更新看板」按鈕可另行手動 `workflow_dispatch`。晚上 23:00–05:00 定時同步與自動更新皆不執行。GAS 網頁本身是開啟／操作時才載入 Sheets 資料，沒有自動推播。
 - **Renderer → Kindle 看板**：Kindle 在 **05:00–22:59 每 30 分鐘**喚醒（對齊 :10／:40 抓圖）、23:00–05:10 休眠不更新；每次成功連網都會呼叫 `action=report&bat=XX` 回報當下電量與伺服器時間。
 - **電量顯示**：看板 footer 的 `Sync: MM/DD HH:MM` 與電池百分比是「Kindle 最後一次回報」的伺服器時間與電量（由 Renderer 畫進 `board.png`），不是即時值；Kindle 若整晚沒有成功回報（Wi-Fi 逾時／休眠失敗／沒電），圖片會停在舊的 Sync 時間與舊電量。GAS 網頁 **LOG** 分頁的 **看板預覽**（最新 `board.png`）與 **Kindle 活動紀錄**（最近 20 筆回報時間／電量；另有 `action=kindle_log`）可確認 Kindle 最後活動時間。
 
@@ -180,7 +180,7 @@ Web App 首頁（輸入 PIN 後）有三個分頁：**待辦事項／每週行�
 - **待辦事項（DayPilot ToDo 同步，唯讀 Keep 風格清單）**：
   - 資料只來自 DayPilot 存檔的 `todos`（ToDo 功能），由 `DayPilotSync.gs` 同步成 `Tasks` 的 `dp_todo_` 列；GAS 網頁與看板 CSV 都只顯示 `dp_todo_` 列（`Tasks` 內舊的手動／歷史列保留在 Sheets 但不顯示）。
   - 每列顯示 **☰ 拖曳把手**、唯讀圓角核取方塊（完成狀態由 DayPilot `isDone` 決定，已完成顯示打勾＋刪除線）、任務文字；不顯示科目／日期／備註標籤，也沒有新增、改名、勾選、刪除或細項設定（請在 DayPilot 操作，約 15 分鐘同步）。
-  - 卡片上方 **⟳ 重新整理** 按鈕：呼叫 `refreshDayPilot(pin)` → `dpSyncEntry_(true)`，立即向 DayPilot 抓取最新存檔並同步 Tasks／Schedule（略過 05:00–22:59 時段限制），成功後重新載入清單。
+  - 卡片上方 **⟳ 重新整理** 按鈕：呼叫 `refreshDayPilot(pin)` → `dpSyncEntry_(true)`，立即向 DayPilot 抓取最新存檔並同步 Tasks／Schedule（略過 05:00–22:59 時段限制），成功後也會立即 dispatch 看板產圖並重新載入清單。
   - 顯示順序為**未完成在前、已完成在後**（同組依 `Tasks` 工作表列順序；`getBoardData` 穩定分組）。
   - **拖曳排序**（桌機可用 ↑ ↓ 鍵）只調整 `Tasks` 工作表列順序，不改 DayPilot 資料；同步以 `id` 原地更新列，因此顯示順序會保留。
   - **GAS 端新增／刪除目前不可行**：測試服務帳戶對 Firestore 寫入回傳 `403 PERMISSION_DENIED`（目前角色為唯讀）；且 DayPilot App 本地存檔可能覆寫雲端變更。若日後在 Google Cloud IAM 將服務帳戶改為可寫角色（例如 Cloud Datastore User）或合作夥伴提供寫入 API，才可實作由 GAS 直接增減 `todos`。
@@ -259,7 +259,7 @@ openssl rand -hex 16      # CSV_TOKEN（32 字元，填入 GAS 指令碼屬性�
 `.github/workflows/kindle-board.yml`：
 
 1. 觸發方式：
-   - **主要：GAS 每 15 分鐘自動 `workflow_dispatch`** — `syncDayPilot` 觸發器同步後呼叫 `codeMaybeDispatchScheduledBoard_()`，台灣時間 05:00–22:59 每個 15 分鐘時段 dispatch 一次（以 `BOARD_AUTO_RENDER_LAST_SLOT` 去重；23:00–04:59 不觸發）。
+   - **主要：GAS 同步成功後自動 `workflow_dispatch`** — `dpSyncEntry_` 寫入 Sheets 成功後呼叫 `codeMaybeDispatchScheduledBoard_()`；定時同步於台灣時間 05:00–22:59 每個 15 分鐘時段 dispatch 一次（以 `BOARD_AUTO_RENDER_LAST_SLOT` 去重；23:00–04:59 不觸發）；手動同步成功後 force 立即 dispatch，不受夜間與同 slot 去重限制（也不會佔用定時 slot）。
    - **備援 cron**（GitHub 平台排程可能延遲或漏跑）：`0,30 21-23 * * *` → 台灣 05:00–07:30 每 30 分鐘；`0,30 0-14 * * *` → 台灣 08:00–22:30 每 30 分鐘；23:00–04:59 無 cron。
    - 也支援 GitHub 手動 Run workflow，或 GAS 網頁「立即更新看板」按鈕觸發 `triggerBoardRender`（共用同一 dispatch 實作）。
 2. 安裝 Pillow／Jinja2／resvg-py、確認三種字型 OTF（repo 已內含 Regular/Medium/Bold；缺檔才自動下載）、執行單元測試。
@@ -288,7 +288,7 @@ pip install -r renderer/requirements.txt
 # 單元測試（標準庫 unittest，共 102 項）
 python -m unittest discover -s renderer/tests -p "test_*.py" -v
 
-# DayPilot 同步轉換／ToDo／重新整理／排序／預覽／自動產圖測試（Node.js，共 19 項，不需要 Apps Script 環境）
+# DayPilot 同步轉換／ToDo／重新整理／排序／預覽／自動產圖測試（Node.js，共 20 項，不需要 Apps Script 環境）
 node tests/daypilot_sync_test.js
 
 # 抓天氣 JSON（可選；不給 WEATHER_JSON_PATH 時看板顯示「尚無天氣資料」）

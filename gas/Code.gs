@@ -28,10 +28,10 @@
  *   KINDLE_SYNCED_AT_MS  Kindle 最近一次回報的伺服器時間（毫秒 epoch），看板 Sync 時間即取自此值
  *   KINDLE_REPORT_LOG    Kindle 最近 20 次回報紀錄 JSON（[{at, atMs, battery}]，由 action=report 自動寫入）
  *
- * 由定時 DayPilot 同步自動寫入的指令碼屬性（不需手動設定）：
- *   BOARD_AUTO_RENDER_LAST_SLOT   最近一次自動 dispatch 成功的 15 分鐘時段代碼（yyyyMMdd-HH-quarter）
- *   BOARD_AUTO_RENDER_LAST_AT     最近一次自動 dispatch 成功時間（台灣時間）
- *   BOARD_AUTO_RENDER_LAST_ERROR  最近一次自動 dispatch 失敗訊息（成功時清空）
+ * 由 DayPilot 同步成功後自動寫入的指令碼屬性（不需手動設定）：
+ *   BOARD_AUTO_RENDER_LAST_SLOT   最近一次定時同步自動 dispatch 成功的 15 分鐘時段代碼（yyyyMMdd-HH-quarter）
+ *   BOARD_AUTO_RENDER_LAST_AT     最近一次 dispatch 成功時間（台灣時間，含手動同步）
+ *   BOARD_AUTO_RENDER_LAST_ERROR  最近一次 dispatch 失敗訊息（成功時清空）
  */
 
 var CODE_TZ_ = 'Asia/Taipei';
@@ -411,36 +411,42 @@ function codeDispatchBoardWorkflow_(props) {
 }
 
 /**
- * 由 syncDayPilot 每 15 分鐘觸發器在同步後呼叫：
- * 台灣時間 05:00–22:59 的每個 15 分鐘時段自動 dispatch 一次看板產圖，
- * 補足 GitHub Actions schedule cron 不可靠（常延遲或漏跑）的問題。
- * 同一時段以 BOARD_AUTO_RENDER_LAST_SLOT 去重；成功／失敗寫入診斷屬性，失敗不影響同步。
- * 未設定 GH_TOKEN 或 GH_REPO 時靜默跳過。
+ * DayPilot 同步成功寫入 Sheets 後呼叫（dpSyncEntry_）「順便」dispatch 看板產圖：
+ * - 定時同步（force=false，syncDayPilot）：台灣時間 05:00–22:59 的每個 15 分鐘時段
+ *   dispatch 一次，以 BOARD_AUTO_RENDER_LAST_SLOT 去重，補足 GitHub Actions schedule cron
+ *   不可靠（常延遲或漏跑）的問題。
+ * - 手動同步（force=true，refreshDayPilot／syncDayPilotNow／action=daypilot_sync）：
+ *   不受時段與 slot 去重限制，立即 dispatch，且不覆寫定時 slot（避免壓掉下一次定時產圖）。
+ * 成功／失敗寫入診斷屬性，失敗只記錄、不影響同步結果；未設定 GH_TOKEN／GH_REPO 時靜默跳過。
  */
-function codeMaybeDispatchScheduledBoard_(now) {
+function codeMaybeDispatchScheduledBoard_(now, force) {
   var props = getScriptProps_();
   if (!props.getProperty('GH_TOKEN') || !props.getProperty('GH_REPO')) {
     return { ok: true, skipped: 'not-configured' };
   }
   var nowDate = now && typeof now.getTime === 'function' ? now : new Date();
   var hour = Number(Utilities.formatDate(nowDate, CODE_TZ_, 'HH'));
-  if (hour < 5 || hour > 22) {
-    return { ok: true, skipped: 'outside-window' };
-  }
   var minute = Number(Utilities.formatDate(nowDate, CODE_TZ_, 'mm'));
   var slot = Utilities.formatDate(nowDate, CODE_TZ_, 'yyyyMMdd-HH') + '-' + Math.floor(minute / 15);
-  if (props.getProperty('BOARD_AUTO_RENDER_LAST_SLOT') === slot) {
-    return { ok: true, skipped: 'already-dispatched', slot: slot };
+  var forced = !!force;
+  if (!forced) {
+    if (hour < 5 || hour > 22) {
+      return { ok: true, skipped: 'outside-window' };
+    }
+    if (props.getProperty('BOARD_AUTO_RENDER_LAST_SLOT') === slot) {
+      return { ok: true, skipped: 'already-dispatched', slot: slot };
+    }
   }
   try {
     var result = codeDispatchBoardWorkflow_(props);
-    props.setProperty('BOARD_AUTO_RENDER_LAST_SLOT', slot);
+    if (!forced) props.setProperty('BOARD_AUTO_RENDER_LAST_SLOT', slot);
     props.setProperty('BOARD_AUTO_RENDER_LAST_AT', Utilities.formatDate(nowDate, CODE_TZ_, "yyyy-MM-dd'T'HH:mm:ss"));
     props.setProperty('BOARD_AUTO_RENDER_LAST_ERROR', '');
-    console.log('Board auto render dispatch: ' + JSON.stringify(result) + ' slot=' + slot);
+    console.log('Board auto render dispatch: ' + JSON.stringify(result) + ' slot=' + slot + (forced ? ' (manual)' : ''));
     return {
       ok: true,
       triggered: true,
+      forced: forced,
       slot: slot,
       status: result.status,
       workflow: result.workflow,
@@ -457,7 +463,7 @@ function codeMaybeDispatchScheduledBoard_(now) {
       // 狀態紀錄失敗不影響同步
     }
     console.error('Board auto render dispatch failed: ' + msg);
-    return { ok: false, error: msg, slot: slot };
+    return { ok: false, error: msg, slot: slot, forced: forced };
   }
 }
 

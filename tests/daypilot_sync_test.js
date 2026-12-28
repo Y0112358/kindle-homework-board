@@ -1154,6 +1154,21 @@ function testBoardAutoRenderDispatch() {
   assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261228-12-0');
   assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_ERROR, '');
 
+  // force=true（手動同步）：不受時段與同 slot 去重限制、不覆寫 LAST_SLOT，但仍更新 LAST_AT
+  const beforeForceCalls = ctx.__fake.fetchCalls.length;
+  const forced = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T15:30:00Z'), true); // 台北 23:30
+  assert.strictEqual(forced.ok, true, JSON.stringify(forced));
+  assert.strictEqual(forced.triggered, true);
+  assert.strictEqual(forced.forced, true);
+  assert.strictEqual(forced.slot, '20261228-23-2');
+  assert.strictEqual(ctx.__fake.fetchCalls.length, beforeForceCalls + 1);
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_AT, '2026-12-28T23:30:00');
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261228-22-3'); // 維持前一次定時 slot 不覆寫
+  // 即使同一個 15 分鐘 slot 已定時 dispatch 過，force=true 仍會再次 dispatch
+  const forcedSameSlot = ctx.codeMaybeDispatchScheduledBoard_(new Date('2026-12-28T04:12:00Z'), true);
+  assert.strictEqual(forcedSameSlot.triggered, true);
+  assert.strictEqual(ctx.__fake.fetchCalls.length, beforeForceCalls + 2);
+
   // 手動 triggerBoardRender 仍可使用且共用同一個 dispatch 實作
   const mctx = makeContext({ props: { APP_PIN: '2224', GH_TOKEN: 'gh-token', GH_REPO: 'owner/repo' } });
   const manual = JSON.parse(JSON.stringify(mctx.triggerBoardRender('2224')));
@@ -1205,7 +1220,7 @@ function testSyncTriggerAutoDispatchesBoard() {
   assert.strictEqual(status.board_auto_render_last_error, '');
   assert.strictEqual(statusRes.getContent().indexOf('gh-token'), -1);
 
-  // 同步失敗時 finally 仍會自動 dispatch（看板其餘資料仍可更新）
+  // 同步失敗（沒有更新 DayPilot 資料）時不 dispatch 產圖
   const propsFail = Object.assign({}, props);
   const ctxFail = makeContext({
     props: propsFail,
@@ -1222,10 +1237,10 @@ function testSyncTriggerAutoDispatchesBoard() {
   });
   const bad = ctxFail.syncDayPilot();
   assert.strictEqual(bad.ok, false);
-  assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-1');
+  assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, undefined);
   assert.strictEqual(
     ctxFail.__fake.fetchCalls.filter((c) => /actions\/workflows\/kindle-board\.yml\/dispatches$/.test(c.url)).length,
-    1
+    0
   );
 
   // 夜間（台北 23:00）觸發器：dpSyncEntry_ 直接 skipped、不呼叫 API、也不 dispatch
@@ -1235,6 +1250,38 @@ function testSyncTriggerAutoDispatchesBoard() {
   assert.strictEqual(night.skipped, 'outside-window');
   assert.strictEqual(ctxNight.__fake.fetchCalls.length, 0);
   assert.strictEqual(ctxNight.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-0');
+}
+
+function testManualSyncDispatchBoardRender() {
+  const wb = makeWorkbook();
+  const ctx = makeContext({
+    sheets: wb.sheets,
+    save: buildSave(),
+    now: new Date('2026-12-25T15:30:00Z'), // 台北 23:30（定時同步窗外）
+    props: {
+      APP_PIN: '2224',
+      DAY_PILOT_SA_KEY: '{"client_email":"x@y","private_key":"-----BEGIN PRIVATE KEY-----\\nk\\n-----END PRIVATE KEY-----\\n"}',
+      DAY_PILOT_UID: 'uid-1',
+      GH_TOKEN: 'gh-token',
+      GH_REPO: 'owner/repo'
+    }
+  });
+  const countDispatch = () => ctx.__fake.fetchCalls.filter(
+    (c) => /actions\/workflows\/kindle-board\.yml\/dispatches$/.test(c.url)
+  ).length;
+
+  // 網頁「重新整理」：force 立即同步 → 即使 23:30 仍立即 dispatch 更新圖片
+  const res = JSON.parse(JSON.stringify(ctx.refreshDayPilot('2224')));
+  assert.strictEqual(res.ok, true, JSON.stringify(res));
+  assert.strictEqual(res.data.tasks, 3);
+  assert.strictEqual(countDispatch(), 1);
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_AT, '2026-12-25T23:30:00');
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, undefined); // 手動不佔用定時 slot
+
+  // 選單／action=daypilot_sync 手動同步也一樣每次 dispatch（force 不受同 slot 去重）
+  const res2 = ctx.syncDayPilotNow();
+  assert.strictEqual(res2.ok, true, JSON.stringify(res2));
+  assert.strictEqual(countDispatch(), 2);
 }
 
 /* ---------- 執行 ---------- */
@@ -1258,7 +1305,8 @@ const tests = [
   testDailyResetSkipsTodos,
   testRefreshDayPilot,
   testBoardAutoRenderDispatch,
-  testSyncTriggerAutoDispatchesBoard
+  testSyncTriggerAutoDispatchesBoard,
+  testManualSyncDispatchBoardRender
 ];
 
 let failed = 0;

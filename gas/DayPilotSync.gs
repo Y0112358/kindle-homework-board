@@ -36,9 +36,10 @@
  *
  * 執行方式：
  *   - syncDayPilot()    時間驅動觸發器（05:00～22:59 每 15 分鐘；其餘時段直接跳過）；
- *                       同步結束後（不論成功或失敗）呼叫 codeMaybeDispatchScheduledBoard_()
+ *                       同步成功寫入 Sheets 後由 dpSyncEntry_() 呼叫 codeMaybeDispatchScheduledBoard_()
  *                       在每個 15 分鐘時段自動 dispatch 一次 GitHub Actions 看板產圖
- *   - syncDayPilotNow() 選單「⟳ 立即同步 DayPilot 行程」手動執行（略過時段限制、跳結果對話框）
+ *   - syncDayPilotNow() 選單「⟳ 立即同步 DayPilot 行程」手動執行（略過時段限制、跳結果對話框；
+ *                       同步成功後 force 立即 dispatch 產圖）
  *   - installDayPilotSyncTrigger() / removeDayPilotSyncTrigger() 管理觸發器
  */
 
@@ -94,6 +95,7 @@ function removeDayPilotSyncTrigger() {
 /**
  * 時間驅動觸發器入口。同步失敗只記錄（DAY_PILOT_LAST_ERROR）並回傳失敗結果，
  * 不會改動任何工作表（讀不到就是不寫，絕不清空看板）。
+ * 同步成功寫入後會由 dpSyncEntry_ 順便 dispatch 看板產圖。
  */
 function syncDayPilot() {
   try {
@@ -106,13 +108,6 @@ function syncDayPilot() {
     console.error('DayPilot sync failed: ' + msg + (err && err.stack ? '\n' + err.stack : ''));
     dpSetLastRun_(false, msg);
     return { ok: false, error: msg };
-  } finally {
-    // GitHub Actions 的 schedule cron 常延遲或漏跑；每次 15 分鐘同步後由 GAS 主動 dispatch 產圖
-    try {
-      codeMaybeDispatchScheduledBoard_(new Date());
-    } catch (err) {
-      dpWarn_('看板自動產圖觸發失敗：' + errMessage_(err));
-    }
   }
 }
 
@@ -176,6 +171,12 @@ function dpSyncEntry_(force) {
   });
 
   dpSetLastRun_(true, '');
+  // 更新完 DayPilot 資料後順便觸發看板產圖（定時同步走 15 分鐘 slot 去重；手動同步 force 立即 dispatch）
+  try {
+    codeMaybeDispatchScheduledBoard_(now, !!force);
+  } catch (dispatchErr) {
+    dpWarn_('看板自動產圖觸發失敗：' + errMessage_(dispatchErr));
+  }
   return {
     ok: true,
     today: desired.today,

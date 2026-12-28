@@ -1043,3 +1043,16 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - GAS 第 30 版上線後第一次 15 分鐘觸發器於台北 19:41:28 執行：`last_sync_at=2026-12-28T19:41:28`、`last_error=""`、`board_auto_render_last_slot="20261228-19-2"`、`board_auto_render_last_at="2026-12-28T19:41:28"`、`board_auto_render_last_error=""`。
 - GitHub Actions 自動出現 `workflow_dispatch` run（19:41:29→19:41:59，success，約 30 秒），`board-assets` 分支 commit `ec2a860b` 於 11:41:54Z 更新 `board.png`。
 - 下載線上 `board.png` 轉正檢查（`dist/live_check/board_online_auto_preview.png`）：週一 8 項行程全部顯示（33px，無 `...尚有`）、待辦 2 項、footer `Sync: 12/28 19:40`、電量 94%，確認自動更新與動態行程排版皆生效。
+
+### 8.29 產圖觸發緊扣 GAS 同步成功（含手動同步立即更新）（2026-12-28 晚上）
+
+使用者確認繪圖頻率與觸發來源，要求「GAS 更新 DayPilot 資料後就順便更新圖片」。
+
+**行為調整（GAS 版本 31）**
+- 將看板產圖 dispatch 從 `syncDayPilot()` 的 `finally`（不論成敗都 dispatch）移到 `dpSyncEntry_()` **成功寫入 Sheets 之後**呼叫 `codeMaybeDispatchScheduledBoard_(now, !!force)`：只有真正更新完 DayPilot 資料時才順便重繪；同步失敗／跳過（未設定、夜間窗外）不 dispatch。
+- 定時同步（`force=false`）：台灣 05:00–22:59 每個 15 分鐘 slot 去重後 dispatch 一次，寫入 `BOARD_AUTO_RENDER_LAST_SLOT`。
+- 手動同步（`force=true`：網頁「⟳ 重新整理」`refreshDayPilot`、選單「立即同步」`syncDayPilotNow`、`action=daypilot_sync`）：同步成功後**立即** dispatch，不受夜間窗外與同 slot 去重限制，且不覆寫 `BOARD_AUTO_RENDER_LAST_SLOT`（避免壓掉下一次定時產圖）；仍更新 `BOARD_AUTO_RENDER_LAST_AT`、清空 `BOARD_AUTO_RENDER_LAST_ERROR`。
+- 測試更新：`testSyncTriggerAutoDispatchesBoard` 驗證同步失敗不 dispatch；`testBoardAutoRenderDispatch` 新增 `force=true` 窗外／同 slot 不覆寫 LAST_SLOT 的驗證；新增 `testManualSyncDispatchBoardRender`（23:30 網頁重新整理與手動同步都會 dispatch）；Node **20 項全部通過**。
+- 部署：`clasp push` → 版本 31 → 更新 deployment；線上 `action=daypilot_sync`（20:36）驗證成功同步後立即出現 `workflow_dispatch` run，`board_auto_render_last_at` 更新、`board_auto_render_last_slot` 維持前一個定時 slot、`board_auto_render_last_error=""`。
+- 實際頻率：GAS 於 05:00–22:59 每 15 分鐘同步並在成功後重繪（GitHub Actions 約 30 秒完成）；手動「重新整理／立即同步」立即重繪；GitHub 內建 30 分鐘 cron 僅備援；Kindle 每 30 分鐘（:10/:40）只負責下載既有 `board.png`，不是重繪的觸發者。
+- 文件更新：README、PLAYBOOK（頻率表、GAS 方法說明、版本基準、測試數）與本摘要。
