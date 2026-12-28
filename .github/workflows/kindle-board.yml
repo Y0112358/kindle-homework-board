@@ -2,11 +2,12 @@ name: Kindle Board Render
 
 on:
   schedule:
+    # 備援 cron（GitHub Actions schedule 常延遲／漏跑；主要更新來自 GAS 每 15 分鐘同步後自動 workflow_dispatch）
     # 台灣時間 (UTC+8) 05:00、05:30、…、22:30（每 30 分鐘；UTC 前一日 21:00–23:30 與當日 00:00–14:30）
     # 晚上 23:00 之後到隔日 05:00 不產圖（UTC 15:00–20:59 無排程）
     - cron: '0,30 21-23 * * *'
     - cron: '0,30 0-14 * * *'
-  # 支援手動執行，以及 GAS Web App 的「立即更新看板」按鈕（workflow_dispatch API）
+  # 主要觸發：GAS 每 15 分鐘同步後自動 workflow_dispatch（05:00–22:59）；也支援手動執行與 GAS 網頁「立即更新看板」按鈕
   workflow_dispatch:
 
 concurrency:

@@ -1038,3 +1038,8 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - `gas/Index.html` 立即更新看板按鈕 tooltip 更新為「每 15 分鐘自動更新，05:00–22:59」。
 - 部署：`clasp push` → GAS 版本 30 → 更新 deployment；`daypilot_status` 線上已回傳新欄位。
 - 文件更新：README、PLAYBOOK（版本基準、更新時序、GAS 自動 dispatch、Renderer 動態行程、測試數、除錯表）與本摘要。
+
+**線上驗證（2026-12-28 19:41）**
+- GAS 第 30 版上線後第一次 15 分鐘觸發器於台北 19:41:28 執行：`last_sync_at=2026-12-28T19:41:28`、`last_error=""`、`board_auto_render_last_slot="20261228-19-2"`、`board_auto_render_last_at="2026-12-28T19:41:28"`、`board_auto_render_last_error=""`。
+- GitHub Actions 自動出現 `workflow_dispatch` run（19:41:29→19:41:59，success，約 30 秒），`board-assets` 分支 commit `ec2a860b` 於 11:41:54Z 更新 `board.png`。
+- 下載線上 `board.png` 轉正檢查（`dist/live_check/board_online_auto_preview.png`）：週一 8 項行程全部顯示（33px，無 `...尚有`）、待辦 2 項、footer `Sync: 12/28 19:40`、電量 94%，確認自動更新與動態行程排版皆生效。
