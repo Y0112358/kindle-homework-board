@@ -236,8 +236,8 @@ function makeContext(opts) {
     }
   };
 
+  let fixedMs = opts.now ? opts.now.getTime() : 0;
   if (opts.now) {
-    const fixedMs = opts.now.getTime();
     const RealDate = Date;
     function FakeDate(...args) {
       if (args.length === 0) return new RealDate(fixedMs);
@@ -255,7 +255,10 @@ function makeContext(opts) {
     const code = fs.readFileSync(path.join(GAS_DIR, file), 'utf8');
     vm.runInContext(code, context, { filename: file });
   }
-  context.__fake = { props, sheets, alerts, logs, fetchCalls, triggers };
+  context.__fake = {
+    props, sheets, alerts, logs, fetchCalls, triggers,
+    setNow: opts.now ? (d) => { fixedMs = d.getTime(); } : null
+  };
   return context;
 }
 
@@ -589,7 +592,7 @@ function testApplyScheduleCreatesMissingWeekday() {
 
 function testEntrySkipsAndConfig() {
   // 未設定屬性：觸發器入口靜默跳過、不丟錯
-  const ctx1 = makeContext({});
+  const ctx1 = makeContext({ now: NOW_FRI });
   const r1 = ctx1.syncDayPilot();
   assert.strictEqual(r1.ok, true);
   assert.strictEqual(r1.skipped, 'not-configured');
@@ -677,7 +680,7 @@ function testTriggerInstallRemove() {
   assert.strictEqual(r.ok, true);
   assert.strictEqual(ctx.__fake.triggers.length, 1);
   assert.strictEqual(ctx.__fake.triggers[0].getHandlerFunction(), 'syncDayPilot');
-  assert.strictEqual(ctx.__fake.triggers[0].spec.everyMinutes, 15);
+  assert.strictEqual(ctx.__fake.triggers[0].spec.everyMinutes, 1);
   // 重複安裝只留一個
   ctx.installDayPilotSyncTrigger();
   assert.strictEqual(ctx.__fake.triggers.length, 1);
@@ -1196,27 +1199,48 @@ function testSyncTriggerAutoDispatchesBoard() {
     GH_REPO: 'owner/repo',
     CSV_TOKEN: 'tok'
   };
-  // 固定台北 2026-12-25（週五）12:11，對齊 15 分鐘時段
+  // 固定台北 2026-12-25（週五）12:00（整點）：分鐘閘門與 15 分鐘時段對齊
   const ctx = makeContext({
     sheets: wb.sheets,
     save: buildSave(),
     props,
-    now: new Date('2026-12-25T04:11:00Z')
+    now: new Date('2026-12-25T04:00:00Z')
   });
   const res = ctx.syncDayPilot();
   assert.strictEqual(res.ok, true, JSON.stringify(res));
   assert.strictEqual(res.tasks, 3);
+  assert.strictEqual(ctx.__fake.props.DAY_PILOT_LAST_TRIGGER_SLOT, '20261225-12-0');
   assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-0');
-  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_AT, '2026-12-25T12:11:00');
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_AT, '2026-12-25T12:00:00');
   const dispatchCalls = ctx.__fake.fetchCalls.filter((c) => /actions\/workflows\/kindle-board\.yml\/dispatches$/.test(c.url));
   assert.strictEqual(dispatchCalls.length, 1);
+
+  // 同一 15 分鐘時段的其他分鐘（每分鐘觸發器）直接跳過，不重複同步／dispatch
+  const callsAfterFirst = ctx.__fake.fetchCalls.length;
+  ctx.__fake.setNow(new Date('2026-12-25T04:14:00Z')); // 12:14
+  const skipSameSlot = ctx.syncDayPilot();
+  assert.strictEqual(skipSameSlot.ok, true);
+  assert.strictEqual(skipSameSlot.skipped, 'slot-done');
+  assert.strictEqual(ctx.__fake.fetchCalls.length, callsAfterFirst);
+
+  // 下一個 15 分鐘時段（12:15）再次同步並 dispatch
+  ctx.__fake.setNow(new Date('2026-12-25T04:15:00Z'));
+  const resNext = ctx.syncDayPilot();
+  assert.strictEqual(resNext.ok, true, JSON.stringify(resNext));
+  assert.strictEqual(ctx.__fake.props.DAY_PILOT_LAST_TRIGGER_SLOT, '20261225-12-1');
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-1');
+  assert.strictEqual(ctx.__fake.props.BOARD_AUTO_RENDER_LAST_AT, '2026-12-25T12:15:00');
+  assert.strictEqual(
+    ctx.__fake.fetchCalls.filter((c) => /actions\/workflows\/kindle-board\.yml\/dispatches$/.test(c.url)).length,
+    2
+  );
 
   // daypilot_status 端點包含自動產圖診斷欄位（不暴露 token）
   const statusRes = ctx.codeServeDayPilotStatus_({ key: 'tok' });
   const status = JSON.parse(statusRes.getContent());
   assert.strictEqual(status.ok, true);
-  assert.strictEqual(status.board_auto_render_last_slot, '20261225-12-0');
-  assert.strictEqual(status.board_auto_render_last_at, '2026-12-25T12:11:00');
+  assert.strictEqual(status.board_auto_render_last_slot, '20261225-12-1');
+  assert.strictEqual(status.board_auto_render_last_at, '2026-12-25T12:15:00');
   assert.strictEqual(status.board_auto_render_last_error, '');
   assert.strictEqual(statusRes.getContent().indexOf('gh-token'), -1);
 
@@ -1224,7 +1248,7 @@ function testSyncTriggerAutoDispatchesBoard() {
   const propsFail = Object.assign({}, props);
   const ctxFail = makeContext({
     props: propsFail,
-    now: new Date('2026-12-25T04:26:00Z'),
+    now: new Date('2026-12-25T04:30:00Z'),
     fetch: (url) => {
       if (url === 'https://oauth2.googleapis.com/token') {
         return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ access_token: 't' }) };
@@ -1237,6 +1261,7 @@ function testSyncTriggerAutoDispatchesBoard() {
   });
   const bad = ctxFail.syncDayPilot();
   assert.strictEqual(bad.ok, false);
+  assert.strictEqual(ctxFail.__fake.props.DAY_PILOT_LAST_TRIGGER_SLOT, '20261225-12-2');
   assert.strictEqual(ctxFail.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, undefined);
   assert.strictEqual(
     ctxFail.__fake.fetchCalls.filter((c) => /actions\/workflows\/kindle-board\.yml\/dispatches$/.test(c.url)).length,
@@ -1249,7 +1274,51 @@ function testSyncTriggerAutoDispatchesBoard() {
   const night = ctxNight.syncDayPilot();
   assert.strictEqual(night.skipped, 'outside-window');
   assert.strictEqual(ctxNight.__fake.fetchCalls.length, 0);
-  assert.strictEqual(ctxNight.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-0');
+  assert.strictEqual(ctxNight.__fake.props.BOARD_AUTO_RENDER_LAST_SLOT, '20261225-12-1');
+}
+
+function testScheduledSyncClockQuarterGate() {
+  const ctx = makeContext({ props: {}, now: NOW_FRI });
+  const at = (iso) => new Date(iso);
+  // 台北 04:59 → 窗外不執行、不標記
+  let g = ctx.dpScheduledSyncGate_(at('2026-12-24T20:59:00Z'));
+  assert.strictEqual(g.run, false);
+  assert.strictEqual(g.skipped, 'outside-window');
+  assert.strictEqual(ctx.__fake.props.DAY_PILOT_LAST_TRIGGER_SLOT, undefined);
+  // 05:00 整點 → 第一個進來的分鐘執行 slot 0
+  g = ctx.dpScheduledSyncGate_(at('2026-12-24T21:00:00Z'));
+  assert.strictEqual(g.run, true);
+  assert.strictEqual(g.slot, '20261225-05-0');
+  // 05:01–05:14 同 slot 其他分鐘 → 跳過（每分鐘觸發器只放行一次）
+  for (const mm of ['01', '07', '14']) {
+    g = ctx.dpScheduledSyncGate_(at(`2026-12-24T21:${mm}:00Z`));
+    assert.strictEqual(g.run, false);
+    assert.strictEqual(g.skipped, 'slot-done');
+  }
+  // 05:15、05:30、05:45 各新 slot 執行
+  for (const [iso, slot] of [
+    ['2026-12-24T21:15:00Z', '20261225-05-1'],
+    ['2026-12-24T21:30:00Z', '20261225-05-2'],
+    ['2026-12-24T21:45:00Z', '20261225-05-3']
+  ]) {
+    g = ctx.dpScheduledSyncGate_(at(iso));
+    assert.strictEqual(g.run, true, iso);
+    assert.strictEqual(g.slot, slot);
+  }
+  // 22:30 與 22:45 仍可執行（23:00 才停）
+  g = ctx.dpScheduledSyncGate_(at('2026-12-25T14:30:00Z'));
+  assert.strictEqual(g.run, true);
+  assert.strictEqual(g.slot, '20261225-22-2');
+  g = ctx.dpScheduledSyncGate_(at('2026-12-25T14:45:00Z'));
+  assert.strictEqual(g.run, true);
+  assert.strictEqual(g.slot, '20261225-22-3');
+  // 22:59 同 slot 跳過；23:00 窗外
+  g = ctx.dpScheduledSyncGate_(at('2026-12-25T14:59:00Z'));
+  assert.strictEqual(g.run, false);
+  assert.strictEqual(g.skipped, 'slot-done');
+  g = ctx.dpScheduledSyncGate_(at('2026-12-25T15:00:00Z'));
+  assert.strictEqual(g.run, false);
+  assert.strictEqual(g.skipped, 'outside-window');
 }
 
 function testManualSyncDispatchBoardRender() {
@@ -1306,6 +1375,7 @@ const tests = [
   testRefreshDayPilot,
   testBoardAutoRenderDispatch,
   testSyncTriggerAutoDispatchesBoard,
+  testScheduledSyncClockQuarterGate,
   testManualSyncDispatchBoardRender
 ];
 

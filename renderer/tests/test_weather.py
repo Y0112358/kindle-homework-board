@@ -181,8 +181,8 @@ class PanelSelectionTests(unittest.TestCase):
     def setUp(self):
         self.weather = weather.parse_open_meteo(_payload(), "新北市新莊區")
 
-    def test_before_21_selects_today(self):
-        panel = weather.select_weather_panel(self.weather, datetime(2026, 12, 25, 20, 59, tzinfo=TZ))
+    def test_before_2230_selects_today(self):
+        panel = weather.select_weather_panel(self.weather, datetime(2026, 12, 25, 22, 29, tzinfo=TZ))
         self.assertEqual(panel["label"], "今日")
         self.assertFalse(panel["label_night"])
         self.assertEqual(panel["target_date"], "2026-12-25")
@@ -190,8 +190,8 @@ class PanelSelectionTests(unittest.TestCase):
         self.assertEqual(panel["category"], "rain")
         self.assertEqual(panel["day"]["tmax"], 24)
 
-    def test_at_or_after_21_selects_tomorrow(self):
-        for hh, mm in ((21, 0), (21, 1), (23, 59)):
+    def test_at_or_after_2230_selects_tomorrow(self):
+        for hh, mm in ((22, 30), (22, 31), (23, 59)):
             panel = weather.select_weather_panel(self.weather, datetime(2026, 12, 25, hh, mm, tzinfo=TZ))
             self.assertEqual(panel["label"], "明日")
             self.assertTrue(panel["label_night"])

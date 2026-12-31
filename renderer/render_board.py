@@ -18,7 +18,7 @@
                              若已停用 framework 狀態列可設 20（規格書預設）
 
 設計原則：
-    * 全程使用 Asia/Taipei 時區；21:00 切換今日／明日（氣象與每週行程同步，含週六日）。
+    * 全程使用 Asia/Taipei 時區；22:30 切換今日／明日（含 22:30：氣象與每週行程同步，含週六日）。
     * 最終輸出必為 mode="L"（8-bit 灰階、無 alpha）。
     * 相同輸入（含天氣 JSON、狀態 JSON、時間）產生完全相同的像素。
 """
@@ -157,7 +157,9 @@ OVERFLOW_FONT_SIZE = 18
 WEEKDAY_CHARS = {1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日"}
 WEEKDAY_NAMES = {1: "週一", 2: "週二", 3: "週三", 4: "週四", 5: "週五", 6: "週六", 7: "週日"}
 
-SWITCH_HOUR = 21  # 21:00 前顯示今日行程／天氣，21:00 起切換為明日
+SWITCH_HOUR = 22  # 22:30 前顯示今日行程／天氣，22:30（含）起切換為明日
+SWITCH_MINUTE = 30
+SWITCH_TIME_MINUTES = SWITCH_HOUR * 60 + SWITCH_MINUTE
 DEFAULT_CSV_TIMEOUT = 20.0
 SYNC_CLOCK_TOKEN = "DAILY"
 ELLIPSIS = "…"
@@ -517,12 +519,12 @@ def select_schedule(today: date, now_time: Union[time, datetime]) -> tuple[int, 
     """決定看板要顯示哪一天的行程與標題，回傳 (weekday 1..7, 標題字串)。
 
     每週行程包含週一～週日：
-    * 時間 < 21:00 → 今日行程（星期標籤 = 今天）
-    * 時間 >= 21:00 → 明日行程（星期標籤 = 明天；週日晚上標題為「下週一行程」、標籤 = 週一）
+    * 時間 < 22:30 → 今日行程（星期標籤 = 今天）
+    * 時間 >= 22:30（含 22:30）→ 明日行程（星期標籤 = 明天；週日晚上標題為「下週一行程」、標籤 = 週一）
     """
     minutes = now_time.hour * 60 + now_time.minute
     wd = today.isoweekday()  # 1=Mon .. 7=Sun
-    if minutes < SWITCH_HOUR * 60:
+    if minutes < SWITCH_TIME_MINUTES:
         return wd, "今日行程"
     if wd == 7:
         return 1, "下週一行程"

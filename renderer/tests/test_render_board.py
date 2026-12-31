@@ -244,20 +244,23 @@ class TaskSelectionTests(unittest.TestCase):
 
 
 class ScheduleSelectionTests(unittest.TestCase):
-    def test_before_21_shows_today(self):
+    def test_before_2230_shows_today(self):
         monday = date(2026, 12, 21)
         self.assertEqual(monday.isoweekday(), 1)
         self.assertEqual(rb.select_schedule(monday, time(8, 0)), (1, "今日行程"))
         self.assertEqual(rb.select_schedule(monday, time(15, 59)), (1, "今日行程"))
         self.assertEqual(rb.select_schedule(monday, time(20, 59)), (1, "今日行程"))
+        self.assertEqual(rb.select_schedule(monday, time(21, 0)), (1, "今日行程"))
+        self.assertEqual(rb.select_schedule(monday, time(22, 29)), (1, "今日行程"))
 
-    def test_at_or_after_21_shows_tomorrow(self):
+    def test_at_or_after_2230_shows_tomorrow(self):
         monday = date(2026, 12, 21)
-        self.assertEqual(rb.select_schedule(monday, time(21, 0)), (2, "明日行程"))
-        self.assertEqual(rb.select_schedule(monday, time(21, 1)), (2, "明日行程"))
+        self.assertEqual(rb.select_schedule(monday, time(22, 30)), (2, "明日行程"))
+        self.assertEqual(rb.select_schedule(monday, time(22, 31)), (2, "明日行程"))
         # 接受 datetime 物件
-        self.assertEqual(rb.select_schedule(monday, datetime(2026, 12, 21, 21, 1)), (2, "明日行程"))
-        # 週四 21:00 後顯示週五
+        self.assertEqual(rb.select_schedule(monday, datetime(2026, 12, 21, 22, 30)), (2, "明日行程"))
+        # 週四 22:30（含）顯示週五、22:29 仍為週四
+        self.assertEqual(rb.select_schedule(date(2026, 12, 24), time(22, 29)), (4, "今日行程"))
         self.assertEqual(rb.select_schedule(date(2026, 12, 24), time(22, 30)), (5, "明日行程"))
 
     def test_weekend_included_and_sunday_night_shows_next_monday(self):
@@ -267,15 +270,15 @@ class ScheduleSelectionTests(unittest.TestCase):
         self.assertEqual(friday.isoweekday(), 5)
         self.assertEqual(saturday.isoweekday(), 6)
         self.assertEqual(sunday.isoweekday(), 7)
-        # 週五 21:00 後顯示週六（明日行程）
-        self.assertEqual(rb.select_schedule(friday, time(20, 59)), (5, "今日行程"))
-        self.assertEqual(rb.select_schedule(friday, time(21, 5)), (6, "明日行程"))
-        # 週六：白天週六，21:00 後顯示週日
+        # 週五 22:30（含）起顯示週六（明日行程）
+        self.assertEqual(rb.select_schedule(friday, time(22, 29)), (5, "今日行程"))
+        self.assertEqual(rb.select_schedule(friday, time(22, 30)), (6, "明日行程"))
+        # 週六：白天週六，22:30 起顯示週日
         self.assertEqual(rb.select_schedule(saturday, time(9, 0)), (6, "今日行程"))
-        self.assertEqual(rb.select_schedule(saturday, time(21, 30)), (7, "明日行程"))
-        # 週日：白天週日，21:00 後顯示下週一
-        self.assertEqual(rb.select_schedule(sunday, time(20, 59)), (7, "今日行程"))
-        self.assertEqual(rb.select_schedule(sunday, time(21, 0)), (1, "下週一行程"))
+        self.assertEqual(rb.select_schedule(saturday, time(22, 30)), (7, "明日行程"))
+        # 週日：白天週日，22:30 起顯示下週一
+        self.assertEqual(rb.select_schedule(sunday, time(22, 29)), (7, "今日行程"))
+        self.assertEqual(rb.select_schedule(sunday, time(22, 30)), (1, "下週一行程"))
 
     def test_parse_schedule_fixture(self):
         days = rb.parse_schedule_csv(SCHEDULE_CSV.read_text(encoding="utf-8"))
@@ -407,8 +410,8 @@ class WeatherPanelTests(unittest.TestCase):
         cls.renderer = _renderer(20)
         cls.weather = _sample_weather()
 
-    def test_before_21_shows_today_white_badge(self):
-        w = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 21, 20, 59, tzinfo=TZ))
+    def test_before_2230_shows_today_white_badge(self):
+        w = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 21, 22, 29, tzinfo=TZ))
         self.assertEqual(w["label"], "今日")
         self.assertFalse(w["night"])
         self.assertTrue(w["has_data"])
@@ -424,21 +427,21 @@ class WeatherPanelTests(unittest.TestCase):
         self.assertEqual(w["pill_x"], 176)
         self.assertEqual(w["badge_x"], 316)
 
-    def test_at_21_shows_tomorrow_black_badge(self):
-        at_16 = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 21, 21, 0, tzinfo=TZ))
-        self.assertEqual(at_16["label"], "明日")
-        self.assertTrue(at_16["night"])
-        self.assertEqual(at_16["icon"], "clear")
-        self.assertEqual(at_16["desc"], "晴朗")
-        self.assertEqual(at_16["temp_text"], "17°–26°C")
-        self.assertEqual(at_16["pop_text"], "10%")
-        self.assertEqual(at_16["advice_text"], "降雨機率低")
-        self.assertFalse(at_16["advice_emphasis"])
-        self.assertTrue(at_16["show_advice"])
+    def test_at_2230_shows_tomorrow_black_badge(self):
+        at_2230 = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 21, 22, 30, tzinfo=TZ))
+        self.assertEqual(at_2230["label"], "明日")
+        self.assertTrue(at_2230["night"])
+        self.assertEqual(at_2230["icon"], "clear")
+        self.assertEqual(at_2230["desc"], "晴朗")
+        self.assertEqual(at_2230["temp_text"], "17°–26°C")
+        self.assertEqual(at_2230["pop_text"], "10%")
+        self.assertEqual(at_2230["advice_text"], "降雨機率低")
+        self.assertFalse(at_2230["advice_emphasis"])
+        self.assertTrue(at_2230["show_advice"])
 
     def test_low_temperature_shows_warm_advice(self):
-        # 2026-12-22 21:00（>=21:00）→ 明日 12-23（overcast, pop 20, tmin 15）→ 注意保暖外套
-        w = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 22, 21, 0, tzinfo=TZ))
+        # 2026-12-22 22:30（>=22:30）→ 明日 12-23（overcast, pop 20, tmin 15）→ 注意保暖外套
+        w = self.renderer._build_weather_context(self.weather, datetime(2026, 12, 22, 22, 30, tzinfo=TZ))
         self.assertEqual(w["label"], "明日")
         # 12-23 overcast, pop 20, tmin 15 → 注意保暖外套
         self.assertEqual(w["icon"], "overcast")
@@ -485,9 +488,9 @@ class WeatherPanelTests(unittest.TestCase):
         self.assertIn("--%", svg_missing)
         self.assertNotIn("建議攜帶雨具", svg_missing)
 
-    def test_svg_switches_badge_and_icon_at_21(self):
+    def test_svg_switches_badge_and_icon_at_2230(self):
         svg_pm = self.renderer.build_svg(
-            [], None, "明日行程", datetime(2026, 12, 21, 21, 1, tzinfo=TZ),
+            [], None, "明日行程", datetime(2026, 12, 21, 22, 30, tzinfo=TZ),
             weather=self.weather, schedule_weekday=2,
         )
         self.assertIn(">明日<", svg_pm)
@@ -1209,20 +1212,20 @@ class RenderOutputTests(unittest.TestCase):
         cls.status = _sample_status()
         cls.renderer40 = _renderer(rb.DEFAULT_LEFT_MARGIN)
         cls.geo40 = rb.compute_geometry(rb.DEFAULT_LEFT_MARGIN)
-        # 2026-12-21 20:59（週一）與 21:01：同一份 CSVs，用來驗證 21:00 切換
-        cls.now_2059 = datetime(2026, 12, 21, 20, 59, tzinfo=TZ)
-        cls.now_2101 = datetime(2026, 12, 21, 21, 1, tzinfo=TZ)
-        cls.img_2059 = rb.generate_board_image(
-            cls.tasks_csv, cls.schedule_csv, now=cls.now_2059,
+        # 2026-12-21 22:29（週一）與 22:30：同一份 CSVs，用來驗證 22:30（含）切換
+        cls.now_before = datetime(2026, 12, 21, 22, 29, tzinfo=TZ)
+        cls.now_after = datetime(2026, 12, 21, 22, 30, tzinfo=TZ)
+        cls.img_before = rb.generate_board_image(
+            cls.tasks_csv, cls.schedule_csv, now=cls.now_before,
             weather=cls.weather, status=cls.status, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
-        cls.img_2101 = rb.generate_board_image(
-            cls.tasks_csv, cls.schedule_csv, now=cls.now_2101,
+        cls.img_after = rb.generate_board_image(
+            cls.tasks_csv, cls.schedule_csv, now=cls.now_after,
             weather=cls.weather, status=cls.status, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
 
     def test_landscape_output_is_1024x758_8bit_grayscale_without_alpha(self):
-        img = self.img_2059
+        img = self.img_before
         self.assertEqual(img.size, (1024, 758))
         self.assertEqual(img.size, (rb.CANVAS_W, rb.CANVAS_H))
         self.assertEqual(img.mode, "L")
@@ -1237,7 +1240,7 @@ class RenderOutputTests(unittest.TestCase):
                 self.assertNotIn("transparency", saved.info)
 
     def test_kindle_output_is_758x1024_grayscale(self):
-        k = rb.rotate_for_kindle(self.img_2059, 270)
+        k = rb.rotate_for_kindle(self.img_before, 270)
         self.assertEqual(k.size, (758, 1024))
         self.assertEqual(k.size, (rb.KINDLE_W, rb.KINDLE_H))
         self.assertEqual(k.mode, "L")
@@ -1259,24 +1262,24 @@ class RenderOutputTests(unittest.TestCase):
         self.assertNotEqual(r270.tobytes(), r90.tobytes())
 
     def test_left_margin_columns_are_pure_white_and_configurable(self):
-        img40 = self.img_2059
+        img40 = self.img_before
         self.assertEqual(img40.crop((0, 0, 40, 758)).getextrema(), (255, 255))
 
         img20 = rb.generate_board_image(
-            self.tasks_csv, self.schedule_csv, now=self.now_2059,
+            self.tasks_csv, self.schedule_csv, now=self.now_before,
             weather=self.weather, status=self.status, left_margin=20,
         )
         self.assertEqual(img20.size, (1024, 758))
         self.assertEqual(img20.crop((0, 0, 20, 758)).getextrema(), (255, 255))
         self.assertNotEqual(img40.tobytes(), img20.tobytes())
 
-    def test_smart_day_switch_at_21_changes_only_left_column(self):
-        img_am, img_pm = self.img_2059, self.img_2101
+    def test_smart_day_switch_at_2230_changes_only_left_column(self):
+        img_am, img_pm = self.img_before, self.img_after
         self.assertNotEqual(img_am.tobytes(), img_pm.tobytes())
         diff = ImageChops.difference(img_am, img_pm)
         bbox = diff.getbbox()
         self.assertIsNotNone(bbox)
-        # 21:00 切換：左欄上方（日期/氣象）、右欄（今日行程→明日行程、星期徽章、行程清單）與
+        # 22:30 切換：左欄上方（日期/氣象）、右欄（今日行程→明日行程、星期徽章、行程清單）與
         # 左欄底部必帶物品框會變；左欄待辦清單區域與底部狀態列完全相同
         self.assertLess(bbox[1], 344)  # 氣象/分隔線以上有變
         self.assertLessEqual(bbox[3], rb.ITEMS_BOX_TOP + rb.ITEMS_BOX_H)
@@ -1293,7 +1296,7 @@ class RenderOutputTests(unittest.TestCase):
             rb.select_tasks(rb.parse_tasks_csv(self.tasks_csv), date(2026, 12, 21)),
             rb.parse_schedule_csv(self.schedule_csv).get(2),
             "明日行程",
-            self.now_2101,
+            self.now_after,
             weather=self.weather,
             status=self.status,
             schedule_weekday=2,
@@ -1308,23 +1311,23 @@ class RenderOutputTests(unittest.TestCase):
 
     def test_weekend_switch_friday_saturday_sunday_nights(self):
         days = rb.parse_schedule_csv(self.schedule_csv)
-        # 週五 21:05 → 週六 明日行程
-        wd, title = rb.select_schedule(date(2026, 12, 25), time(21, 5))
+        # 週五 22:30 → 週六 明日行程
+        wd, title = rb.select_schedule(date(2026, 12, 25), time(22, 30))
         self.assertEqual((wd, title), (6, "明日行程"))
         svg_fri = self.renderer40.build_svg(
-            [], days.get(6), title, datetime(2026, 12, 25, 21, 5, tzinfo=TZ), schedule_weekday=wd
+            [], days.get(6), title, datetime(2026, 12, 25, 22, 30, tzinfo=TZ), schedule_weekday=wd
         )
         self.assertIn("明日行程", svg_fri)
         self.assertIn(">週六<", svg_fri)
         self.assertIn("家族活動、圖書館", svg_fri)
-        # 週六 21:30 → 週日 明日行程
-        self.assertEqual(rb.select_schedule(date(2026, 12, 26), time(21, 30)), (7, "明日行程"))
-        # 週日 20:59 → 週日 今日行程；21:00 → 下週一 下週一行程
-        self.assertEqual(rb.select_schedule(date(2026, 12, 27), time(20, 59)), (7, "今日行程"))
-        wd_sun, title_sun = rb.select_schedule(date(2026, 12, 27), time(21, 0))
+        # 週六 22:30 → 週日 明日行程
+        self.assertEqual(rb.select_schedule(date(2026, 12, 26), time(22, 30)), (7, "明日行程"))
+        # 週日 22:29 → 週日 今日行程；22:30 → 下週一 下週一行程
+        self.assertEqual(rb.select_schedule(date(2026, 12, 27), time(22, 29)), (7, "今日行程"))
+        wd_sun, title_sun = rb.select_schedule(date(2026, 12, 27), time(22, 30))
         self.assertEqual((wd_sun, title_sun), (1, "下週一行程"))
         svg_sun = self.renderer40.build_svg(
-            [], days.get(1), title_sun, datetime(2026, 12, 27, 21, 0, tzinfo=TZ), schedule_weekday=wd_sun
+            [], days.get(1), title_sun, datetime(2026, 12, 27, 22, 30, tzinfo=TZ), schedule_weekday=wd_sun
         )
         self.assertIn("下週一行程", svg_sun)
         self.assertIn(">週一<", svg_sun)
@@ -1333,28 +1336,28 @@ class RenderOutputTests(unittest.TestCase):
 
     def test_status_only_changes_footer_region(self):
         img_unknown = rb.generate_board_image(
-            self.tasks_csv, self.schedule_csv, now=self.now_2059,
+            self.tasks_csv, self.schedule_csv, now=self.now_before,
             weather=self.weather, status=None, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
-        diff = ImageChops.difference(self.img_2059, img_unknown)
+        diff = ImageChops.difference(self.img_before, img_unknown)
         bbox = diff.getbbox()
         self.assertIsNotNone(bbox)
         self.assertGreaterEqual(bbox[1], rb.FOOTER_TOP)
         self.assertLess(bbox[1], 758)
         # 主內容區（y < 712）完全相同
         self.assertEqual(
-            self.img_2059.crop((0, 0, 1024, rb.FOOTER_TOP)).tobytes(),
+            self.img_before.crop((0, 0, 1024, rb.FOOTER_TOP)).tobytes(),
             img_unknown.crop((0, 0, 1024, rb.FOOTER_TOP)).tobytes(),
         )
 
     def test_render_is_deterministic_for_same_inputs(self):
         again = rb.generate_board_image(
-            self.tasks_csv, self.schedule_csv, now=self.now_2059,
+            self.tasks_csv, self.schedule_csv, now=self.now_before,
             weather=self.weather, status=self.status, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
-        self.assertEqual(self.img_2059.tobytes(), again.tobytes())
+        self.assertEqual(self.img_before.tobytes(), again.tobytes())
         with tempfile.TemporaryDirectory() as tmp:
-            rotated = rb.rotate_for_kindle(self.img_2059, 270)
+            rotated = rb.rotate_for_kindle(self.img_before, 270)
             p1 = rb.save_png(rotated, Path(tmp) / "a.png")
             p2 = rb.save_png(rotated, Path(tmp) / "b.png")
             self.assertEqual(_sha256(p1), _sha256(p2))
@@ -1397,7 +1400,7 @@ class RenderOutputTests(unittest.TestCase):
         long_items = "運動服、水壺、直笛、美勞用具（色紙、膠水、剪刀）、跳繩、餐具、口罩、悠遊卡、健保卡、閱讀書"
         day = rb.ScheduleDay(1, DAILY_PLAN, long_items)
         img = rb.render_board_image(
-            display, day, "今日行程", self.now_2059, weather=self.weather, status=self.status,
+            display, day, "今日行程", self.now_before, weather=self.weather, status=self.status,
             schedule_weekday=1, left_margin=rb.DEFAULT_LEFT_MARGIN,
         )
         self.assertEqual(img.size, (1024, 758))

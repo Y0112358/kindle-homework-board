@@ -15,6 +15,7 @@
  *   DAY_PILOT_EMAIL    選配。DAY_PILOT_UID 沒設時用來查 UID；查詢需要服務帳戶
  *                      對 Firebase Authentication 的讀取權限，沒有權限就改填 UID
  *   DAY_PILOT_LAST_SYNC_AT / DAY_PILOT_LAST_ERROR  由同步自動寫入，僅供除錯
+ *   DAY_PILOT_LAST_TRIGGER_SLOT  由每分鐘觸發器自動寫入目前執行過的 15 分鐘時段（去重用）
  *
  * 轉換規則（2026-12-25 定案）：
  *   - 排除系統預設任務（fromPresetId 有值）、上週以前已完成的單次任務、
@@ -35,12 +36,16 @@
  *     （沒有 scheduledTime 的 mission 只貢獻 prepareItems 到 Schedule.items，不再加入 Tasks。）
  *
  * 執行方式：
- *   - syncDayPilot()    時間驅動觸發器（05:00～22:59 每 15 分鐘；其餘時段直接跳過）；
+ *   - syncDayPilot()    時間驅動觸發器（每分鐘執行，但以 15 分鐘時段閘門去重：台灣 05:00–22:59
+ *                       的整點 :00／:15／:30／:45 所在時段第一次執行時才同步，讓 GAS 在整點與
+ *                       接續每 15 分鐘更新資料並重繪看板；其餘分鐘直接返回）
  *                       同步成功寫入 Sheets 後由 dpSyncEntry_() 呼叫 codeMaybeDispatchScheduledBoard_()
- *                       在每個 15 分鐘時段自動 dispatch 一次 GitHub Actions 看板產圖
+ *                       dispatch GitHub Actions 看板產圖
  *   - syncDayPilotNow() 選單「⟳ 立即同步 DayPilot 行程」手動執行（略過時段限制、跳結果對話框；
  *                       同步成功後 force 立即 dispatch 產圖）
  *   - installDayPilotSyncTrigger() / removeDayPilotSyncTrigger() 管理觸發器
+ * 注意：Apps Script 的 everyMinutes(15) 不會對齊 :00/:15/:30/:45（執行分鐘由 Google 浮動決定），
+ * 所以觸發器改為 everyMinutes(1)，由 dpScheduledSyncGate_ 在每個 15 分鐘時段的首分鐘執行一次。
  */
 
 var DP_PROJECT_ID_ = 'daypilot-608e2';
@@ -61,14 +66,16 @@ var DP_SYNC_HOUR_END_ = 23;    // 到 22:59 為止（06:00 第一次產圖前已
  * ===================================================================== */
 
 /**
- * 安裝每 15 分鐘執行一次的 syncDayPilot 觸發器（先移除舊的，避免重複）。
- * 實際只在台灣時間 05:00～22:59 做事（見 dpInSyncWindow_），夜間直接返回。
+ * 安裝 syncDayPilot 觸發器（先移除舊的，避免重複）。
+ * 每分鐘執行一次，但 syncDayPilot() 內的 dpScheduledSyncGate_ 以 15 分鐘時段去重，
+ * 因此實際只在台灣時間 05:00–22:59 的 :00／:15／:30／:45 所在時段執行同步與產圖（夜間直接返回）。
+ * 註：不用 everyMinutes(15) 是因為 Apps Script 無法保證對齊整點，會偏移到任意分鐘（例如 :11/:26/:41/:56）。
  */
 function installDayPilotSyncTrigger() {
   removeDayPilotSyncTrigger();
   var trigger = ScriptApp.newTrigger('syncDayPilot')
     .timeBased()
-    .everyMinutes(15)
+    .everyMinutes(1)
     .create();
   return { ok: true, triggerId: trigger.getUniqueId() };
 }
@@ -98,6 +105,8 @@ function removeDayPilotSyncTrigger() {
  * 同步成功寫入後會由 dpSyncEntry_ 順便 dispatch 看板產圖。
  */
 function syncDayPilot() {
+  var gate = dpScheduledSyncGate_(new Date());
+  if (!gate.run) return { ok: true, skipped: gate.skipped, slot: gate.slot || '' };
   try {
     var res = dpSyncEntry_(false);
     if (res && res.skipped) return res;
@@ -193,6 +202,24 @@ function dpSyncEntry_(force) {
 function dpInSyncWindow_(now) {
   var hour = Number(Utilities.formatDate(now, DP_TZ_, 'H'));
   return hour >= DP_SYNC_HOUR_START_ && hour < DP_SYNC_HOUR_END_;
+}
+
+/**
+ * 定時觸發器的 15 分鐘時段閘門（每分鐘觸發器每個 slot 只放行一次）。
+ * 每個 slot 第一次被呼叫時（正常為 :00／:15／:30／:45 的那一分鐘）標記並放行；
+ * 同一 slot 的其他分鐘直接跳過，因此實際同步與產圖會在每個整點與接續的每 15 分鐘發生。
+ * 窗外（台北 23:00–04:59）直接跳過、不標記。
+ */
+function dpScheduledSyncGate_(now) {
+  if (!dpInSyncWindow_(now)) return { run: false, skipped: 'outside-window' };
+  var minute = Number(Utilities.formatDate(now, DP_TZ_, 'mm'));
+  var slot = Utilities.formatDate(now, DP_TZ_, 'yyyyMMdd-HH') + '-' + Math.floor(minute / 15);
+  var props = getScriptProps_();
+  if (props.getProperty('DAY_PILOT_LAST_TRIGGER_SLOT') === slot) {
+    return { run: false, skipped: 'slot-done', slot: slot };
+  }
+  props.setProperty('DAY_PILOT_LAST_TRIGGER_SLOT', slot);
+  return { run: true, slot: slot };
 }
 
 function dpSetLastRun_(ok, msg) {
