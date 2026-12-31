@@ -1056,3 +1056,21 @@ Kindle update.sh：curl 下載 → 驗證 → eips → report_battery（?action=
 - 部署：`clasp push` → 版本 31 → 更新 deployment；線上 `action=daypilot_sync`（20:36）驗證成功同步後立即出現 `workflow_dispatch` run，`board_auto_render_last_at` 更新、`board_auto_render_last_slot` 維持前一個定時 slot、`board_auto_render_last_error=""`。
 - 實際頻率：GAS 於 05:00–22:59 每 15 分鐘同步並在成功後重繪（GitHub Actions 約 30 秒完成）；手動「重新整理／立即同步」立即重繪；GitHub 內建 30 分鐘 cron 僅備援；Kindle 每 30 分鐘（:10/:40）只負責下載既有 `board.png`，不是重繪的觸發者。
 - 文件更新：README、PLAYBOOK（頻率表、GAS 方法說明、版本基準、測試數）與本摘要。
+
+### 8.30 GAS 整點／:15／:30／:45 重繪、22:30（含）切換明日行程（2026-12-31 晚上）
+
+使用者需求：
+1. 因 Kindle 每 30 分鐘（:10／:40）喚醒抓圖，GAS 改為每整點與接續每 15 分鐘（:00／:15／:30／:45）重繪圖片。
+2. 今日行程與明日行程分界改到 22:30 之後，**包含 22:30 那次**為明日行程。
+
+**GAS 整點對齊排程（`gas/DayPilotSync.gs`，版本 33）**
+- 實測 Apps Script `everyMinutes(15)` 會偏移到任意分鐘（本專案原為 :11／:26／:41／:56），無法對齊整點；改為安裝 `everyMinutes(1)` 的 `syncDayPilot` 觸發器（`installDayPilotSyncTrigger`），由 `dpScheduledSyncGate_()` 以 15 分鐘 slot（`yyyyMMdd-HH-quarter`，存 `DAY_PILOT_LAST_TRIGGER_SLOT`）去重：每個 slot 只放行第一次呼叫，正常落在整點與接續每 15 分鐘（:00／:15／:30／:45）執行同步；若 Google 排程稍延遲則在該 slot 第一個執行分鐘補跑。05:00–22:59（最後 22:45）有效，23:00–04:59 窗外跳過不標記。
+- 同步成功後仍由 `dpSyncEntry_` 呼叫 `codeMaybeDispatchScheduledBoard_()` 自動 `workflow_dispatch` 產圖；手動「重新整理／立即同步」成功後 force 立即 dispatch 不變。
+- 透過臨時端點 `admin_reset_sync_trigger`（版本 32，已於版本 33 完全移除並確認線上回傳 HTML 首頁）重裝觸發器：`sync_trigger_count=1`；線上 20:15:55 首次於 slot 20-1 執行、`board_auto_render_last_at=20:15:53`、GitHub Actions `workflow_dispatch` run `52962906592` 於 20:15:56→20:16:24 成功。
+- `.github/workflows/kindle-board.yml` 移除 `schedule` cron（GitHub 平台排程不穩且會與 GAS 固定時段重複），只保留 `workflow_dispatch`（GAS 自動 dispatch＋手動按鈕／GitHub 手動 Run）。
+- Node 測試更新：trigger 安裝改驗 `everyMinutes(1)`；新增 `testScheduledSyncClockQuarterGate`（04:59 窗外、05:00 slot 0 放行、同 slot 其他分鐘跳過、05:15/30/45 新 slot、22:30/22:45 可執行、22:59 同 slot 跳過、23:00 窗外）、同步成功後 12:00 與 12:15 slot 各執行一次並 dispatch、同 slot 12:14 跳過；**21 項全部通過**。
+
+**Renderer 22:30 切換（`renderer/render_board.py`、`renderer/weather.py`）**
+- `SWITCH_HOUR=22`、`SWITCH_MINUTE=30`、`SWITCH_TIME_MINUTES=1350`：`select_schedule` 與 `select_weather_panel` 改為 `<22:30` 今日、`>=22:30`（含 22:30）明日；週日 >=22:30 為「下週一行程」；左上天氣 `[今日]`／`[明日]` 同步切換。
+- 測試更新 21:00 → 22:30 邊界：`22:29` 今日、`22:30` 明日、`22:30` 週日下週一；氣象面板與看板影像切換測試改以 22:29／22:30 驗證（只變更左欄上方氣象/日期區、右欄與必帶物品框）；**Python 102 項全部通過**。本機預覽確認 22:29 今日行程、22:30 明日行程。
+- 文件更新：README、PLAYBOOK（版本基準 33、更新時序表、GAS 1 分鐘閘門說明、22:30 分界、移除 cron 備援說明、測試數 Node 21）與本摘要；workflow 註解同步更新。
